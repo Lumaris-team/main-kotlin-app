@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lumaris</string>
+    <string name="shortcut_tasks_today">Tâches du jour</string>
+    <string name="shortcut_tasks">Tâches</string>
+    <string name="shortcut_task_new">Nouvelle tâche</string>
+    <string name="shortcut_timetable">Planning</string>
+    <string name="shortcut_ai">Intelligence IA</string>
+    <string name="shortcut_new_grades">Nouvelles notes</string>
+    <string name="shortcut_all_grades">Toutes les notes</string>
+    <string name="shortcut_averages">Moyennes</string>
+    <string name="shortcut_cancelled">Cours annulés</string>
+    <string name="shortcut_today_courses">Cours du jour</string>
+    <string name="shortcut_homeworks">Devoirs à rendre</string>
+    <string name="shortcut_tasks_open">Tâches restantes</string>
+    <string name="shortcut_flashcards">Flashcards SM-2</string>
+    <string name="shortcut_next_test">Prochain test</string>
+    <string name="widget_today_desc">Tâches du jour, prochain test et flashcards dues</string>
+    <string name="widget_tasks_desc">Toutes les tâches ouvertes</string>
+    <string name="widget_grades_desc">Dernière note et moyenne générale ÉcoleDirecte</string>
+    <string name="widget_flashcards_desc">Cartes SM-2 à réviser aujourd\'hui</string>
+    <string name="widget_homework_desc">Devoirs ÉcoleDirecte non faits et prochaine échéance</string>
+    <string name="widget_next_test_desc">Le chapitre dont le prochain contrôle arrive le plus tôt</string>
+    <string name="widget_schedule_desc">Les cours d\'aujourd\'hui, le cours en cours mis en avant</string>
+    <string name="widget_next_course_desc">Le prochain cours d\'aujourd\'hui avec compte à rebours</string>
+    <string name="widget_cancelled_desc">Les cours annulés des semaines A et B</string>
+    <string name="widget_new_grades_desc">Les notes apparues depuis la dernière synchronisation</string>
+    <string name="widget_averages_desc">Moyennes par période : trimestres, examen blanc, année</string>
+    <string name="widget_overdue_desc">Les tâches dont l\'échéance est dépassée</string>
+    <string name="widget_dashboard_desc">Vue d\'ensemble : tâches, cours, notes et prochain test</string>
+</resources>

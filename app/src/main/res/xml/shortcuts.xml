@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="tasks_today"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_tasks_today"
+        android:shortcutLongLabel="@string/shortcut_tasks_today">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="tasks_today" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="tasks"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_tasks"
+        android:shortcutLongLabel="@string/shortcut_tasks">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="tasks" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="task_new"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_task_new"
+        android:shortcutLongLabel="@string/shortcut_task_new">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="task_new" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="timetable"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_timetable"
+        android:shortcutLongLabel="@string/shortcut_timetable">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="timetable" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="ai"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_ai"
+        android:shortcutLongLabel="@string/shortcut_ai">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="ai" />
+        </intent>
+    </shortcut>
+
+    <!-- Data shortcuts: open the shortcut result screen (format + filters) -->
+    <shortcut
+        android:shortcutId="data_new_grades"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_new_grades"
+        android:shortcutLongLabel="@string/shortcut_new_grades">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="newGrades" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="data_all_grades"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_all_grades"
+        android:shortcutLongLabel="@string/shortcut_all_grades">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="allGrades" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="data_averages"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_averages"
+        android:shortcutLongLabel="@string/shortcut_averages">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="averages" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="data_cancelled_courses"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_cancelled"
+        android:shortcutLongLabel="@string/shortcut_cancelled">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="cancelledCourses" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="data_today_courses"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_today_courses"
+        android:shortcutLongLabel="@string/shortcut_today_courses">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="todayCourses" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="data_homeworks"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_homeworks"
+        android:shortcutLongLabel="@string/shortcut_homeworks">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="homeworksOpen" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="data_tasks_open"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_tasks_open"
+        android:shortcutLongLabel="@string/shortcut_tasks_open">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="tasksOpen" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="data_flashcards"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_flashcards"
+        android:shortcutLongLabel="@string/shortcut_flashcards">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="flashcards" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="data_next_test"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_next_test"
+        android:shortcutLongLabel="@string/shortcut_next_test">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="nextTest" />
+        </intent>
+    </shortcut>
+</shortcuts>

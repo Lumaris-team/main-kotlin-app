@@ -1,0 +1,269 @@
+package com.lumaris.app.core
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
+
+/// Authenticated API client — mirrors APIClient.swift:
+/// Bearer JWT, one silent renewal on 401, {resp} envelope unwrapped.
+class ApiClient(private val auth: AuthManager) {
+
+    private val json = Json { ignoreUnknownKeys = true }
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    sealed class APIError(msg: String) : Exception(msg) {
+        object NotAuthenticated : APIError("Session expirée — reconnectez-vous.")
+        class Http(code: Int, msg: String) : APIError("Erreur $code : $msg")
+        class Worker(msg: String) : APIError(msg)
+        object BadResponse : APIError("Réponse invalide du serveur.")
+    }
+
+    // MARK: - Core request
+
+    /// Returns the decoded `resp` payload (the worker wraps everything in {resp}).
+    suspend fun call(
+        path: String,
+        method: String = "POST",
+        body: JsonObject? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): JsonElement? = withContext(Dispatchers.IO) {
+        val session = auth.session() ?: throw APIError.NotAuthenticated
+        val base = Config.mainWorkerBase(session.username)
+        var token = session.jwt
+
+        fun buildRequest(t: String): Request {
+            val rb = Request.Builder()
+                .url("$base/$path")
+                .header("Authorization", "Bearer $t")
+                .header("Accept", "application/json")
+            extraHeaders.forEach { (k, v) -> rb.header(k, v) }
+            when (method) {
+                "GET", "HEAD" -> rb.method(method, null)
+                else -> {
+                    rb.header("Content-Type", "application/json")
+                    rb.method(method, (body?.toString() ?: "{}").toRequestBody(JSON_MEDIA))
+                }
+            }
+            return rb.build()
+        }
+
+        var resp = http.newCall(buildRequest(token)).execute()
+        if (resp.code == 401) {
+            resp.close()
+            if (!auth.exchange()) throw APIError.NotAuthenticated
+            token = auth.session()?.jwt ?: token
+            resp = http.newCall(buildRequest(token)).execute()
+        }
+
+        val text = resp.use { it.body?.string() ?: "" }
+        val code = resp.code
+        val parsed = try { json.parseToJsonElement(text) } catch (e: Exception) { null }
+        if (code >= 400) {
+            val err = (parsed as? JsonObject)?.get("error")?.jsonPrimitive?.contentOrNull ?: ""
+            throw APIError.Http(code, err)
+        }
+        val root = parsed as? JsonObject ?: throw APIError.BadResponse
+        val respEl = root["resp"] ?: return@withContext parsed
+        // Worker-level error inside resp
+        val err = (respEl as? JsonObject)?.get("error")?.jsonPrimitive?.contentOrNull
+        if (!err.isNullOrEmpty()) throw APIError.Worker(err)
+        respEl
+    }
+
+    // MARK: - Typed helpers (mirror APIClient.swift)
+
+    suspend fun tasks(action: String, payload: JsonObject = JsonObject(emptyMap())): JsonObject =
+        (call("api/tasks/$action", body = payload) as? JsonObject) ?: JsonObject(emptyMap())
+
+    suspend fun subjects(action: String, payload: JsonObject = JsonObject(emptyMap())): JsonObject =
+        (call("api/subjects/$action", body = payload) as? JsonObject) ?: JsonObject(emptyMap())
+
+    /// GET /api/ed/<sub> — ED worker routes accept filter/new_token headers.
+    suspend fun edGet(subpath: String, headers: Map<String, String> = emptyMap()): JsonObject =
+        (call("api/ed/$subpath", method = "GET", extraHeaders = headers) as? JsonObject) ?: JsonObject(emptyMap())
+
+    suspend fun edPost(subpath: String, payload: JsonObject): JsonObject =
+        (call("api/ed/$subpath", body = payload) as? JsonObject) ?: JsonObject(emptyMap())
+
+    /// POST /api/learning/<action> — chapters, flashcards, learn sessions.
+    suspend fun learning(action: String, payload: JsonObject = JsonObject(emptyMap())): JsonObject =
+        (call("api/learning/$action", body = payload) as? JsonObject) ?: JsonObject(emptyMap())
+
+    /// GET /api/dump — full export of every D1 table (offline mirror source).
+    suspend fun dump(): JsonObject =
+        (call("api/dump", method = "GET") as? JsonObject) ?: JsonObject(emptyMap())
+
+    // MARK: - Sections
+
+    /// GET /api/settings/customization → {settings: {background_*, ...}}
+    suspend fun customization(): JsonObject {
+        val resp = call("api/settings/customization", method = "GET") as? JsonObject ?: return JsonObject(emptyMap())
+        return (resp["settings"] as? JsonObject) ?: JsonObject(emptyMap())
+    }
+
+    suspend fun saveCustomization(settings: JsonObject) {
+        call("api/settings/customization", body = buildJsonObject { put("settings", settings) })
+    }
+
+    /// GET /api/websites — saved websites [{name, url, ...}].
+    suspend fun websites(): List<Row> {
+        val resp = call("api/websites/", method = "GET") as? JsonObject ?: return emptyList()
+        return (resp["websites"] as? JsonArray)?.objects() ?: emptyList()
+    }
+
+    suspend fun websiteAdd(name: String, url: String): List<Row> {
+        val resp = call("api/websites/add", body = buildJsonObject {
+            put("name", name); put("url", url)
+        }) as? JsonObject ?: return emptyList()
+        return (resp["websites"] as? JsonArray)?.objects() ?: emptyList()
+    }
+
+    suspend fun websiteUpdate(oldName: String, newName: String, newUrl: String): List<Row> {
+        val resp = call("api/websites/update", body = buildJsonObject {
+            put("oldName", oldName); put("newName", newName); put("newUrl", newUrl)
+        }) as? JsonObject ?: return emptyList()
+        return (resp["websites"] as? JsonArray)?.objects() ?: emptyList()
+    }
+
+    suspend fun websiteDelete(name: String) {
+        call("api/websites/delete/${java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")}", method = "DELETE")
+    }
+
+    // MARK: - Files (MEGA via /api/files/*)
+
+    data class FileItem(
+        val name: String,
+        val path: String,
+        val size: Long,
+        val modified: String,
+        val isFolder: Boolean,
+    )
+
+    /// GET /api/files/list/<path> — directory listing {files, folders, path}.
+    suspend fun filesList(path: String = ""): Pair<List<FileItem>, List<FileItem>> {
+        val enc = java.net.URLEncoder.encode(path, "UTF-8").replace("+", "%20")
+        val resp = call("api/files/list/$enc", method = "GET") as? JsonObject ?: return emptyList<FileItem>() to emptyList()
+        fun items(key: String, isFolder: Boolean) = (resp[key] as? JsonArray)?.objects()?.map {
+            FileItem(
+                name = it.str("name"), path = it.str("path"),
+                size = it["size"].asLong(), modified = it.str("modified"), isFolder = isFolder,
+            )
+        } ?: emptyList()
+        return items("files", false) to items("folders", true)
+    }
+
+    /// GET /api/files/read/<path> — public MEGA download URL.
+    suspend fun fileDownloadUrl(path: String): String {
+        val enc = java.net.URLEncoder.encode(path, "UTF-8").replace("+", "%20")
+        val resp = call("api/files/read/$enc", method = "GET") as? JsonObject ?: JsonObject(emptyMap())
+        resp.optStr("url")?.let { return it }
+        throw APIError.Worker(resp.optStr("error") ?: "Fichier introuvable")
+    }
+
+    suspend fun fileDelete(path: String) {
+        val enc = java.net.URLEncoder.encode(path, "UTF-8").replace("+", "%20")
+        call("api/files/delete/$enc", method = "DELETE")
+    }
+
+    suspend fun fileRename(oldPath: String, newName: String) {
+        call("api/files/rename", body = buildJsonObject {
+            put("oldPath", oldPath); put("newName", newName)
+        })
+    }
+
+    // MARK: - AI (via /api/ai/*)
+
+    /// GET /api/ai/categories → {availableModels, categorizedModels}
+    suspend fun aiCategories(): JsonObject =
+        (call("api/ai/categories", method = "GET") as? JsonObject) ?: JsonObject(emptyMap())
+
+    data class AiReply(val text: String, val conversationId: String?)
+
+    /// POST /api/ai/chat — {prompt, model, category, conversationId, ...}
+    suspend fun aiChat(prompt: String, model: String?, category: String, conversationId: String?): AiReply {
+        val body = buildJsonObject {
+            put("prompt", prompt); put("category", category)
+            if (!model.isNullOrEmpty()) put("model", model)
+            if (conversationId != null) put("conversationId", conversationId)
+        }
+        val resp = call("api/ai/chat", body = body) as? JsonObject ?: JsonObject(emptyMap())
+        val result = (resp["result"] as? JsonObject) ?: resp
+        val text = result.str("response")
+        val convId = resp.optStr("conversationId") ?: result.optStr("conversationId")
+        return AiReply(text, convId)
+    }
+
+    /// GET /api/ai/conversations — chat history list.
+    suspend fun aiConversations(): List<Row> {
+        val resp = call("api/ai/conversations", method = "GET") as? JsonObject ?: return emptyList()
+        return (resp["conversations"] as? JsonArray)?.objects()
+            ?: (resp["items"] as? JsonArray)?.objects()
+            ?: (resp["history"] as? JsonArray)?.objects()
+            ?: emptyList()
+    }
+
+    /// GET /api/ai/conversations/<id> — full transcript.
+    suspend fun aiConversation(id: String): List<Row> {
+        val resp = call("api/ai/conversations/$id", method = "GET") as? JsonObject ?: return emptyList()
+        return (resp["messages"] as? JsonArray)?.objects()
+            ?: (resp["conversation"] as? JsonArray)?.objects()
+            ?: emptyList()
+    }
+
+    /// DELETE /api/ai/conversations/<id> — hard-deletes gateway logs.
+    suspend fun aiConversationDelete(id: String) {
+        call("api/ai/conversations/$id", method = "DELETE")
+    }
+
+    // MARK: - Tools
+
+    suspend fun calcHistory(): List<Row> {
+        val resp = call("api/tools/calcul-history", method = "GET") as? JsonObject ?: return emptyList()
+        return (resp["history"] as? JsonArray)?.objects() ?: emptyList()
+    }
+
+    suspend fun calcHistoryAdd(calculation: String, result: String) {
+        call("api/tools/calcul-history", body = buildJsonObject {
+            put("calculation", calculation); put("result", result)
+        })
+    }
+
+    /// POST /api/tools/convert {type, value, from, to} → result
+    suspend fun convert(type: String, value: Double, from: String, to: String): String {
+        val resp = call("api/tools/convert", body = buildJsonObject {
+            put("type", type); put("value", value); put("from", from); put("to", to)
+        }) as? JsonObject ?: return ""
+        (resp["result"] as? JsonObject)?.let { return it.str("result") }
+        resp["result"]?.let { if (it is JsonPrimitive) return it.contentOrNull ?: "" }
+        return resp.str("result")
+    }
+
+    companion object {
+        val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    }
+}
+
+/// Numeric coercion for JsonElement (D1 numbers arrive as JSON numbers).
+fun JsonElement?.asLong(): Long = when (this) {
+    null, JsonNull -> 0L
+    is JsonPrimitive -> contentOrNull?.toDoubleOrNull()?.toLong() ?: 0L
+    else -> 0L
+}
