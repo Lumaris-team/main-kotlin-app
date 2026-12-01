@@ -184,7 +184,7 @@ fun SettingsScreen(store: Store, api: ApiClient) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Typographie", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
                         var wExpanded by remember { mutableStateOf(false) }
-                        Text("Graisse : ${weights.firstOrNull { it.first == fontWeight }?.second ?: fontWeight}", color = Color.White, fontSize = 14.sp)
+                        Text("Gras : ${weights.firstOrNull { it.first == fontWeight }?.second ?: fontWeight}", color = Color.White, fontSize = 14.sp)
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             weights.forEach { (w, label) ->
                                 val selected = w == fontWeight
