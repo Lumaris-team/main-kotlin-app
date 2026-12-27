@@ -27,7 +27,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,6 +58,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumaris.app.core.ApiClient
@@ -63,6 +68,8 @@ import com.lumaris.app.core.LocalAppTheme
 import com.lumaris.app.core.Row
 import com.lumaris.app.core.asArray
 import com.lumaris.app.core.str
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -82,13 +89,18 @@ fun AiScreen(api: ApiClient) {
     var categories by remember { mutableStateOf<JsonObject?>(null) }
     var category by remember { mutableStateOf("ai") }
     var model by remember { mutableStateOf("") }
-    var messages by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+    var messages by remember { mutableStateOf(listOf<Triple<String, String, Long>>()) }
     var input by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var conversationId by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var conversations by remember { mutableStateOf(listOf<Row>()) }
+    var convHasMore by remember { mutableStateOf(false) }
+    var convLoadingMore by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
+    var sendJob by remember { mutableStateOf<Job?>(null) }
+    var editingIndex by remember { mutableStateOf<Int?>(null) }
+    var editText by remember { mutableStateOf("") }
 
     suspend fun loadCategories() {
         categories = runCatching { api.aiCategories() }.getOrNull()
@@ -97,7 +109,20 @@ fun AiScreen(api: ApiClient) {
     }
 
     suspend fun loadConversations() {
-        conversations = runCatching { api.aiConversations() }.getOrDefault(emptyList())
+        val (list, hasMore) = runCatching { api.aiConversations() }.getOrDefault(emptyList<Row>() to false)
+        conversations = list
+        convHasMore = hasMore
+    }
+
+    suspend fun loadMoreConversations() {
+        if (convLoadingMore || !convHasMore) return
+        convLoadingMore = true
+        try {
+            val offset = conversations.size
+            val (list, hasMore) = runCatching { api.aiConversations(offset = offset) }.getOrDefault(emptyList<Row>() to false)
+            conversations = conversations + list
+            convHasMore = hasMore && list.isNotEmpty()
+        } finally { convLoadingMore = false }
     }
 
     LaunchedEffect(Unit) { loadCategories(); loadConversations() }
@@ -118,24 +143,38 @@ fun AiScreen(api: ApiClient) {
         return modelsForCategory().firstOrNull()?.second
     }
 
+    private fun fmtTime(at: Long): String =
+        DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))
+
     fun send() {
         val text = input.trim()
         if (text.isEmpty() || sending) return
         input = ""
         sending = true; error = null
-        messages = messages + ("user" to text)
-        scope.launch {
+        messages = messages + Triple("user", text, System.currentTimeMillis())
+        sendJob = scope.launch {
             try {
                 val backendCategory = mapOf("ai" to "basic", "search-web" to "search_web",
                     "reasoning" to "reasonning", "pictures" to "pictures")[category] ?: category
                 val reply = api.aiChat(prompt = text, model = effectiveModel(),
                     category = backendCategory, conversationId = conversationId)
                 reply.conversationId?.let { conversationId = it }
-                messages = messages + ("assistant" to (reply.text.ifEmpty { "(réponse vide)" }))
+                messages = messages + Triple("assistant", reply.text.ifEmpty { "(réponse vide)" }, System.currentTimeMillis())
+            } catch (e: CancellationException) {
+                // Stop demandé : tronque l'échange côté serveur et retire le
+                // message optimiste, comme sur le site.
+                val cid = conversationId
+                val lastUser = messages.indexOfLast { it.first == "user" }
+                if (cid != null && lastUser >= 0) {
+                    runCatching { api.aiTruncateConversation(cid, "user", messages[lastUser].second) }
+                    messages = messages.take(lastUser)
+                }
+                input = text
+                messages = messages + Triple("assistant", "Interrompu.", System.currentTimeMillis())
             } catch (e: Exception) {
                 error = e.message
-                messages = messages + ("assistant" to "⚠️ ${e.message}")
-            } finally { sending = false }
+                messages = messages + Triple("assistant", "⚠️ ${e.message}", System.currentTimeMillis())
+            } finally { sending = false; sendJob = null }
         }
     }
 
@@ -227,17 +266,29 @@ fun AiScreen(api: ApiClient) {
                             EmptyState("Intelligence IA", "Pose une question — le modèle choisi te répond.")
                         }
                     }
-                    itemsIndexed(messages) { i, (role, text) ->
+                    itemsIndexed(messages) { i, (role, text, at) ->
                         val isUser = role == "user"
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
-                            Box(
-                                modifier = Modifier
-                                    .widthIn(max = 320.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (isUser) theme.accent else Color.White.copy(alpha = 0.14f))
-                                    .padding(12.dp),
-                            ) {
-                                Text(text, fontSize = 14.sp, color = Color.White)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(horizontalAlignment = if (isUser) Alignment.End else Alignment.Start) {
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(max = 320.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (isUser) theme.accent else Color.White.copy(alpha = 0.14f))
+                                        .padding(12.dp),
+                                ) {
+                                    Text(text, fontSize = 14.sp, color = Color.White)
+                                }
+                                if (at > 0) {
+                                    Text(fmtTime(at), fontSize = 10.sp, color = Color.White.copy(alpha = 0.45f),
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                                }
+                            }
+                            if (isUser && !sending) {
+                                IconButton(onClick = { editingIndex = i; editText = text }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Default.Edit, "Modifier", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
+                                }
                             }
                         }
                     }
@@ -270,15 +321,51 @@ fun AiScreen(api: ApiClient) {
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(if (input.isNotBlank() && !sending) theme.accent else Color.White.copy(alpha = 0.2f))
-                            .clickable(enabled = input.isNotBlank() && !sending) { send() },
+                            .background(if (sending) Color(0xFFE05252) else if (input.isNotBlank()) theme.accent else Color.White.copy(alpha = 0.2f))
+                            .clickable(enabled = sending || input.isNotBlank()) {
+                                if (sending) sendJob?.cancel() else send()
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(if (sending) Icons.Default.Close else Icons.AutoMirrored.Filled.Send,
+                            if (sending) "Arrêter" else "Envoyer",
+                            tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
             }
         }
+    }
+
+    // Édition d'un prompt — tronque la conversation à partir de ce message
+    // puis renvoie le texte modifié.
+    editingIndex?.let { idx ->
+        AlertDialog(
+            onDismissRequest = { editingIndex = null },
+            title = { Text("Modifier le message") },
+            text = {
+                OutlinedTextField(
+                    value = editText, onValueChange = { editText = it },
+                    minLines = 3, maxLines = 8,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val newText = editText.trim()
+                    editingIndex = null
+                    if (newText.isEmpty() || idx >= messages.size || messages[idx].first != "user") return@TextButton
+                    if (newText == messages[idx].second) return@TextButton
+                    val cid = conversationId
+                    val original = messages[idx].second
+                    scope.launch {
+                        if (cid != null) runCatching { api.aiTruncateConversation(cid, "user", original) }
+                        messages = messages.take(idx)
+                        input = newText
+                        send()
+                    }
+                }) { Text("Envoyer") }
+            },
+            dismissButton = { TextButton(onClick = { editingIndex = null }) { Text("Annuler") } },
+        )
     }
 
     // History sheet — list of past conversations
@@ -289,7 +376,7 @@ fun AiScreen(api: ApiClient) {
             text = {
                 Column {
                     if (conversations.isEmpty()) Text("Aucune conversation enregistrée.", color = Color.White.copy(alpha = 0.7f))
-                    conversations.take(30).forEach { c ->
+                    conversations.forEach { c ->
                         val id = c.str("id").ifEmpty { c.str("conversationId") }
                         TextButton(onClick = {
                             showHistory = false
@@ -299,7 +386,9 @@ fun AiScreen(api: ApiClient) {
                                 messages = msgs.mapNotNull { m ->
                                     val role = m.str("role")
                                     val text = m.str("content").ifEmpty { m.str("text") }
-                                    if (text.isEmpty()) null else role to text
+                                    if (text.isEmpty()) null else Triple(role, text, runCatching {
+                                        Instant.parse(m.str("timestamp")).toEpochMilli()
+                                    }.getOrDefault(0L))
                                 }
                             }
                         }, modifier = Modifier.fillMaxWidth()) {
@@ -307,6 +396,15 @@ fun AiScreen(api: ApiClient) {
                                 Text(c.str("name").ifEmpty { c.str("title") }.ifEmpty { id.take(12) }, color = Color.White, fontSize = 14.sp)
                                 Text(c.str("created_at").ifEmpty { c.str("timestamp") }, fontSize = 11.sp, color = Color.White.copy(alpha = 0.5f))
                             }
+                        }
+                    }
+                    if (convHasMore) {
+                        TextButton(
+                            onClick = { scope.launch { loadMoreConversations() } },
+                            enabled = !convLoadingMore,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (convLoadingMore) "Chargement…" else "Voir plus", color = Color.White.copy(alpha = 0.8f))
                         }
                     }
                 }

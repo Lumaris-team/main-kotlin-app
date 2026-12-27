@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -211,13 +212,16 @@ class ApiClient(private val auth: AuthManager) {
         return AiReply(text, convId)
     }
 
-    /// GET /api/ai/conversations — chat history list.
-    suspend fun aiConversations(): List<Row> {
-        val resp = call("api/ai/conversations", method = "GET") as? JsonObject ?: return emptyList()
-        return (resp["conversations"] as? JsonArray)?.objects()
+    /// GET /api/ai/conversations — chat history list (paginated).
+    /// Returns (conversations, hasMore) — offset compte les pages depuis
+    /// les plus récentes, comme sur le site.
+    suspend fun aiConversations(offset: Int = 0, limit: Int = 100): Pair<List<Row>, Boolean> {
+        val resp = call("api/ai/conversations?offset=$offset&limit=$limit", method = "GET") as? JsonObject ?: return emptyList<Row>() to false
+        val list = (resp["conversations"] as? JsonArray)?.objects()
             ?: (resp["items"] as? JsonArray)?.objects()
             ?: (resp["history"] as? JsonArray)?.objects()
             ?: emptyList()
+        return list to (resp["hasMore"] as? JsonPrimitive)?.booleanOrNull ?: false
     }
 
     /// GET /api/ai/conversations/<id> — full transcript.
@@ -231,6 +235,14 @@ class ApiClient(private val auth: AuthManager) {
     /// DELETE /api/ai/conversations/<id> — hard-deletes gateway logs.
     suspend fun aiConversationDelete(id: String) {
         call("api/ai/conversations/$id", method = "DELETE")
+    }
+
+    /// POST /api/ai/conversations/<id>/truncate — supprime le message ciblé
+    /// (role+content) et tout ce qui suit (édition de prompt / arrêt).
+    suspend fun aiTruncateConversation(id: String, role: String, content: String) {
+        call("api/ai/conversations/$id/truncate", body = buildJsonObject {
+            put("role", role); put("content", content)
+        })
     }
 
     // MARK: - Tools
