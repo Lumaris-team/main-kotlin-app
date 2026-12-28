@@ -97,7 +97,7 @@ class ApiClient(private val auth: AuthManager) {
     suspend fun subjects(action: String, payload: JsonObject = JsonObject(emptyMap())): JsonObject =
         (call("api/subjects/$action", body = payload) as? JsonObject) ?: JsonObject(emptyMap())
 
-    /// GET /api/ed/<sub> — ED worker routes accept filter/new_token headers.
+    /// GET /api/ed/<sub> — reads sanitized account mirrors; filter selects the compact shape.
     suspend fun edGet(subpath: String, headers: Map<String, String> = emptyMap()): JsonObject =
         (call("api/ed/$subpath", method = "GET", extraHeaders = headers) as? JsonObject) ?: JsonObject(emptyMap())
 
