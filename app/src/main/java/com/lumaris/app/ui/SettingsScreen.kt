@@ -99,6 +99,8 @@ fun SettingsScreen(store: Store, api: ApiClient) {
     var notesLayout by remember { mutableStateOf("list") }
     var notesSort by remember { mutableStateOf("gradeDate") }
     var homeworkGrouping by remember { mutableStateOf("day") }
+    var lumaPaletteId by remember { mutableStateOf("aurora") }
+    var lumaMuted by remember { mutableStateOf(false) }
     var displayPreferencesLoaded by remember { mutableStateOf(false) }
     var displayPreferencesError by remember { mutableStateOf<String?>(null) }
     val settingsScroll = rememberScrollState()
@@ -125,6 +127,11 @@ fun SettingsScreen(store: Store, api: ApiClient) {
 
     LaunchedEffect(Unit) {
         runCatching { api.workspacePrefs() }.onSuccess { prefs ->
+            lumaPaletteId = prefs["luma.appearance"]
+                ?.let { (it as? JsonObject)?.get("value")?.toString()?.trim('"') }
+                ?.takeIf { id -> id in lumaPaletteOptions.map { it.first } } ?: "aurora"
+            lumaMuted = prefs["luma.voice.muted"]
+                ?.let { (it as? JsonObject)?.get("value")?.jsonPrimitive?.booleanOrNull } ?: false
             val entry = prefs["app.settings.display"] as? JsonObject
             val value = entry?.get("value") as? JsonObject
             if (value != null) {
@@ -222,7 +229,7 @@ fun SettingsScreen(store: Store, api: ApiClient) {
                 ) {
                     val subparts = when (settingsSection) {
                         "appearance" -> listOf("background" to "Arrière-plan", "typography" to "Typographie")
-                        "experience" -> listOf("interface" to "Interface", "accessibility" to "Accessibilité")
+                        "experience" -> listOf("interface" to "Interface et accessibilité", "luma" to "Luma")
                         else -> listOf("notes" to "Notes", "homework" to "Devoirs")
                     }
                     Box {
@@ -386,6 +393,45 @@ fun SettingsScreen(store: Store, api: ApiClient) {
                                 }
                             }
                         }
+                        Box(Modifier.fillMaxWidth().onGloballyPositioned {
+                            sectionOffsets["luma"] = it.positionInParent().y.toInt() + settingsScroll.value
+                        }) {
+                            GlassCard {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("Luma", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
+                                    Text("Palette de la galaxie · synchronisée avec le site et les autres apps", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                                    lumaPaletteOptions.forEach { (id, label, colors) ->
+                                        Row(
+                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                                .clickable {
+                                                    lumaPaletteId = id
+                                                    scope.launch { runCatching { api.workspacePrefPut("luma.appearance", kotlinx.serialization.json.JsonPrimitive(id)) } }
+                                                }
+                                                .padding(vertical = 5.dp, horizontal = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Box(
+                                                Modifier.size(30.dp).clip(CircleShape)
+                                                    .background(androidx.compose.ui.graphics.Brush.linearGradient(colors)),
+                                            )
+                                            Text(label, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                            if (lumaPaletteId == id) Icon(Icons.Default.CheckCircle, null, tint = colors.first(), modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Couper la voix de Luma", color = Color.White, fontSize = 13.sp)
+                                            Text("Garde les réponses à l’écran et coupe la synthèse vocale.", color = Color.White.copy(alpha = 0.56f), fontSize = 10.sp)
+                                        }
+                                        Switch(checked = lumaMuted, onCheckedChange = { value ->
+                                            lumaMuted = value
+                                            scope.launch { runCatching { api.workspacePrefPut("luma.voice.muted", kotlinx.serialization.json.JsonPrimitive(value)) } }
+                                        })
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         Box(Modifier.fillMaxWidth().onGloballyPositioned {
                             sectionOffsets["notes"] = it.positionInParent().y.toInt() + settingsScroll.value
@@ -418,6 +464,14 @@ fun SettingsScreen(store: Store, api: ApiClient) {
         }
     }
 }
+
+private val lumaPaletteOptions = listOf(
+    Triple("aurora", "Aurore", listOf(Color(0xFF80E9FF), Color(0xFF6D63FF), Color(0xFFEC71FF))),
+    Triple("ocean", "Océan", listOf(Color(0xFF70F1E2), Color(0xFF1899FF), Color(0xFF5266FF))),
+    Triple("solar", "Solaire", listOf(Color(0xFFFFD166), Color(0xFFFF6B6B), Color(0xFFB05CFF))),
+    Triple("forest", "Forêt", listOf(Color(0xFFA8FF78), Color(0xFF36D1A5), Color(0xFF3D72FF))),
+    Triple("rose", "Nébuleuse", listOf(Color(0xFFFF9BCB), Color(0xFFB485FF), Color(0xFF63C7FF))),
+)
 
 private fun hex(c: Color): String =
     "#%02x%02x%02x".format(

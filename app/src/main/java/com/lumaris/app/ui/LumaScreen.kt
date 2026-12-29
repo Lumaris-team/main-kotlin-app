@@ -8,6 +8,11 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
@@ -120,6 +125,9 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
     var speaking by remember { mutableStateOf(false) }
     var phase by remember { mutableStateOf("Prête quand tu veux") }
     var error by remember { mutableStateOf<String?>(null) }
+    var liveReply by remember { mutableStateOf<String?>(null) }
+    var liveReplyVisible by remember { mutableStateOf(false) }
+    var liveReplyId by remember { mutableStateOf<String?>(null) }
     var paletteId by remember { mutableStateOf("aurora") }
     var showPalette by remember { mutableStateOf(false) }
     var showReset by remember { mutableStateOf(false) }
@@ -145,6 +153,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
         if (text.isEmpty() || busy || listenOnly) return
         if (!fromVoice) draft = ""
         lines = lines + LumaLine("u-${System.nanoTime()}", "user", text)
+        liveReplyVisible = false
         busy = true
         error = null
         phase = "Je réfléchis"
@@ -155,7 +164,15 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
             val result = api.lumaTurn(text)
             if (listenOnly) return
             val reply = result.str("text").ifEmpty { "Je n’ai pas pu répondre pour le moment." }
-            lines = lines + LumaLine("a-${System.nanoTime()}", "assistant", reply)
+            if (result["show"]?.toString() != "false") {
+                val assistantLine = LumaLine("a-${System.nanoTime()}", "assistant", reply)
+                lines = lines + assistantLine
+                liveReplyId = assistantLine.id
+                liveReply = reply
+                liveReplyVisible = true
+            } else {
+                liveReplyVisible = false
+            }
             pending = result["pending"] as? JsonObject
             phase = "Je te réponds"
             if (fromVoice && !muted) {
@@ -190,6 +207,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
 
     fun startListening() {
         if (recognizer == null || busy || speaking) return
+        liveReplyVisible = false
         silenceJob?.cancel()
         transcript = ""
         error = null
@@ -294,13 +312,31 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
             lines = history.mapNotNull { row ->
                 val role = row.str("role")
                 val text = row.str("text")
-                if (role.isBlank() || text.isBlank()) null else LumaLine(row.str("id").ifBlank { "${role}-${text.hashCode()}" }, role, text)
+                if (row["show"]?.toString() == "false" || role.isBlank() || text.isBlank()) null
+                else LumaLine(row.str("id").ifBlank { "${role}-${text.hashCode()}" }, role, text)
+            }
+            val lastReply = lines.lastOrNull { it.role == "assistant" }
+            if (!listening && lastReply != null) {
+                liveReply = lastReply.text
+                liveReplyId = lastReply.id
+                liveReplyVisible = true
             }
         }
         runCatching { api.workspacePrefs() }.onSuccess { prefs ->
             val paletteValue = ((prefs["luma.appearance"] as? JsonObject)?.get("value")).asString()
             if (lumaPalettes.any { it.id == paletteValue }) paletteId = paletteValue
             muted = ((prefs["luma.voice.muted"] as? JsonObject)?.get("value")).asString() == "true"
+        }
+    }
+
+    LaunchedEffect(liveReplyVisible, liveReplyId) {
+        if (!liveReplyVisible) {
+            val fadingId = liveReplyId ?: return@LaunchedEffect
+            delay(380)
+            if (!liveReplyVisible && liveReplyId == fadingId) {
+                liveReplyId = null
+                liveReply = null
+            }
         }
     }
 
@@ -343,6 +379,16 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
                 ) {
                     LumaGalaxyCanvas(palette.colors, phase, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 18.dp))
                     Text(phase, color = palette.colors.first(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.1.sp)
+                    AnimatedVisibility(
+                        visible = liveReplyVisible && liveReply != null,
+                        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.985f, animationSpec = tween(180)),
+                        exit = fadeOut(tween(360)) + scaleOut(targetScale = 0.985f, animationSpec = tween(360)),
+                        modifier = Modifier.fillMaxWidth(0.92f).padding(top = 8.dp),
+                    ) {
+                        GlassCard(contentPadding = 12) {
+                            Text(liveReply.orEmpty(), color = Color.White, textAlign = TextAlign.Center, fontSize = 14.sp, lineHeight = 20.sp)
+                        }
+                    }
                     if (listening && transcript.isNotBlank()) {
                         Text(transcript, color = Color.White.copy(alpha = 0.75f), textAlign = TextAlign.Center, fontSize = 13.sp,
                             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
@@ -355,12 +401,18 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
                         reverseLayout = true,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(lines.reversed(), key = { it.id }) { line ->
+                        items(lines.reversed().filterNot { it.id == liveReplyId }, key = { it.id }) { line ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (line.role == "user") Arrangement.End else Arrangement.Start) {
-                                Text(line.text, color = Color.White, fontSize = 14.sp,
-                                    modifier = Modifier.clip(RoundedCornerShape(18.dp))
-                                        .background(if (line.role == "user") palette.colors.first().copy(alpha = 0.23f) else Color.White.copy(alpha = 0.10f))
-                                        .padding(horizontal = 14.dp, vertical = 10.dp))
+                                if (line.role == "assistant") {
+                                    GlassCard(Modifier.fillMaxWidth(0.90f), contentPadding = 11) {
+                                        Text(line.text, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp)
+                                    }
+                                } else {
+                                    Text(line.text, color = Color.White, fontSize = 14.sp,
+                                        modifier = Modifier.clip(RoundedCornerShape(18.dp))
+                                            .background(palette.colors.first().copy(alpha = 0.23f))
+                                            .padding(horizontal = 14.dp, vertical = 10.dp))
+                                }
                             }
                         }
                     }
@@ -377,7 +429,15 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
                                 Button(onClick = { scope.launch {
                                     try {
                                         val result = api.lumaConfirm(id, true)
-                                        lines = lines + LumaLine("a-${System.nanoTime()}", "assistant", if (result.str("confirmed") == "true") "C’est fait." else "D’accord, je n’ai rien changé.")
+                                        if (result["show"]?.toString() != "false") {
+                                            val line = LumaLine("a-${System.nanoTime()}", "assistant", if (result.str("confirmed") == "true") "C’est fait." else "D’accord, je n’ai rien changé.")
+                                            lines = lines + line
+                                            liveReplyId = line.id
+                                            liveReply = line.text
+                                            liveReplyVisible = true
+                                        } else {
+                                            liveReplyVisible = false
+                                        }
                                         pending = null
                                     } catch (e: Exception) { error = e.message }
                                 } }) { Text("Confirmer") }

@@ -10,7 +10,10 @@
 - [ ] Vérifier micro refusé/accordé, reconnaissance française, arrêt au changement d’écran, silence de 3 secondes, cadenas, mute et fin de synthèse.
 - [ ] Vérifier une action Luma à confirmer et son annulation avant de publier.
 - [ ] Vérifier participation LumaQuiz sans session, code invalide, lien de partage et l’écran de contrôle du créateur.
+- [ ] Vérifier création LumaQuiz depuis une matière et un chapitre, chaque type de question activé, le modèle de correction, les options de commentaires, le partage et le contrôle hôte.
+- [ ] Vérifier la traduction Gemini : changement de modèle/langue, copie, formules et erreur sans clé ou modèle indisponible.
 - [ ] Vérifier les réponses partielles d’ÉcoleDirecte et les erreurs réseau sans afficher de données obsolètes comme si elles étaient fraîches.
+- [ ] Vérifier l’affichage du contenu des devoirs et la chronologie des cours annulés/modifiés jusqu’à trois mois.
 - [ ] Vérifier Android 8 (API 26), une version intermédiaire, Android 16 (API 36), petits écrans et grandes tailles de police.
 - [ ] Vérifier que les fichiers et clés de signature ne sont pas suivis dans Git.
 
