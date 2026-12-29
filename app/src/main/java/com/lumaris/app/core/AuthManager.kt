@@ -29,7 +29,10 @@ class AuthManager(private val context: Context) {
         val jwt: String,
         val oneTimeToken: String,
         val jwtExp: Long,
-    )
+        val role: String = "student",
+    ) {
+        val isParent: Boolean get() = role == "parent"
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
     private val http = OkHttpClient.Builder()
@@ -49,7 +52,7 @@ class AuthManager(private val context: Context) {
         val j = p[Keys.jwt]
         val ott = p[Keys.oneTimeToken]
         val exp = p[Keys.jwtExp] ?: 0L
-        if (u != null && j != null && ott != null) Session(u, j, ott, exp) else null
+        if (u != null && j != null && ott != null) Session(u, j, ott, exp, roleFromJWT(j)) else null
     }
 
     suspend fun session(): Session? = sessionFlow.first()
@@ -76,7 +79,7 @@ class AuthManager(private val context: Context) {
         val ott = obj["oneTimeToken"]?.jsonPrimitive?.contentOrNull
         if (jwt == null || ott == null) throw AuthError.BadCredentials
 
-        persist(Session(username, jwt, ott, jwtExpFrom(jwt)))
+        persist(Session(username, jwt, ott, jwtExpFrom(jwt), roleFromJWT(jwt)))
         exchange() // fresh JWT + rotated one-time token
     }
 
@@ -97,7 +100,7 @@ class AuthManager(private val context: Context) {
         val newJwt = obj["jwt"]?.jsonPrimitive?.contentOrNull
         val newOtt = obj["oneTimeToken"]?.jsonPrimitive?.contentOrNull
         if (!valid || newJwt == null || newOtt == null) return false
-        persist(Session(s.username, newJwt, newOtt, jwtExpFrom(newJwt)))
+        persist(Session(s.username, newJwt, newOtt, jwtExpFrom(newJwt), roleFromJWT(newJwt)))
         return true
     }
 
@@ -126,6 +129,16 @@ class AuthManager(private val context: Context) {
         } catch (e: Exception) {
             System.currentTimeMillis() + 3600_000
         }
+    }
+
+    private fun roleFromJWT(jwt: String): String {
+        return try {
+            val parts = jwt.split(".")
+            if (parts.size < 2) return "student"
+            val payload = String(Base64.getUrlDecoder().decode(parts[1]))
+            val role = json.parseToJsonElement(payload).jsonObject["role"]?.jsonPrimitive?.contentOrNull
+            if (role == "parent") "parent" else "student"
+        } catch (_: Exception) { "student" }
     }
 
     fun isJwtValid(s: Session): Boolean = s.jwt.isNotEmpty() && s.jwtExp > System.currentTimeMillis() + 30_000

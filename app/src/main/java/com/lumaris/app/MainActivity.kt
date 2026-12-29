@@ -164,6 +164,14 @@ fun LumarisApp(auth: AuthManager, api: ApiClient, mirror: LocalMirror, startDest
         return
     }
 
+    // Parent sessions have a dedicated read-only shell. Keep them out of the
+    // student store/nav graph so settings, account and write actions cannot be
+    // reached accidentally.
+    if (session?.isParent == true) {
+        ThemedBackground { ParentApp(auth, api) }
+        return
+    }
+
     val store: Store = viewModel(factory = Store.factory(api, mirror, androidx.compose.ui.platform.LocalContext.current))
     LaunchedEffect(Unit) { store.loadAll() }
     LaunchedEffect(loggedIn) {
