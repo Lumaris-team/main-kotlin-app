@@ -1,5 +1,8 @@
 package com.lumaris.app.core
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -98,3 +101,17 @@ data class AppTheme(
 
 /// CompositionLocal carrying the account theme (like @EnvironmentObject store.theme).
 val LocalAppTheme = staticCompositionLocalOf { AppTheme.Fallback }
+
+data class LumarisDisplayPreferences(
+    val density: String = "comfortable",
+    val reduceMotion: Boolean = false,
+    val notesLayout: String = "list",
+    val notesSort: String = "gradeDate",
+    val homeworkGrouping: String = "day",
+)
+
+object DisplayPreferencesState {
+    var current by mutableStateOf(LumarisDisplayPreferences())
+}
+
+val LocalDisplayPreferences = staticCompositionLocalOf { LumarisDisplayPreferences() }

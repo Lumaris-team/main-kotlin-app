@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumaris.app.core.AppTheme
 import com.lumaris.app.core.LocalAppTheme
+import com.lumaris.app.core.LocalDisplayPreferences
 
 /// Full-bleed themed background (gradient / radial / solid) — mirrors
 /// AppTheme.backgroundView() applied behind every screen.
@@ -55,6 +56,8 @@ fun GlassCard(
     content: @Composable () -> Unit,
 ) {
     val theme = LocalAppTheme.current
+    val displayPreferences = LocalDisplayPreferences.current
+    val appliedPadding = if (displayPreferences.density == "compact") minOf(contentPadding, 10) else contentPadding
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -62,7 +65,7 @@ fun GlassCard(
         shape = RoundedCornerShape(16.dp),
         color = theme.cardColor,
     ) {
-        Box(Modifier.padding(contentPadding.dp)) { content() }
+        Box(Modifier.padding(appliedPadding.dp)) { content() }
     }
 }
 

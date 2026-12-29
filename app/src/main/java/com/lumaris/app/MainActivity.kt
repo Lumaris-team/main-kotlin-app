@@ -37,9 +37,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.booleanOrNull
 import com.lumaris.app.core.ApiClient
 import com.lumaris.app.core.AuthManager
 import com.lumaris.app.core.LocalAppTheme
+import com.lumaris.app.core.LocalDisplayPreferences
+import com.lumaris.app.core.DisplayPreferencesState
+import com.lumaris.app.core.LumarisDisplayPreferences
 import com.lumaris.app.core.LocalMirror
 import com.lumaris.app.core.PushManager
 import com.lumaris.app.core.Store
@@ -132,6 +138,21 @@ fun LumarisApp(auth: AuthManager, api: ApiClient, mirror: LocalMirror, startDest
 
     val store: Store = viewModel(factory = Store.factory(api, mirror, androidx.compose.ui.platform.LocalContext.current))
     LaunchedEffect(Unit) { store.loadAll() }
+    LaunchedEffect(loggedIn) {
+        runCatching { api.workspacePrefs() }.onSuccess { prefs ->
+            val value = (prefs["app.settings.display"] as? kotlinx.serialization.json.JsonObject)?.get("value") as? kotlinx.serialization.json.JsonObject
+            if (value != null) {
+                val text = { key: String, fallback: String -> value[key]?.jsonPrimitive?.contentOrNull ?: fallback }
+                DisplayPreferencesState.current = LumarisDisplayPreferences(
+                    density = text("density", "comfortable").takeIf { it == "compact" } ?: "comfortable",
+                    reduceMotion = value["reduceMotion"]?.jsonPrimitive?.booleanOrNull == true,
+                    notesLayout = if (text("notesLayout", "list") == "subject") "table" else "list",
+                    notesSort = if (text("notesSort", "gradeDate") == "addedAt") "addedAt" else "gradeDate",
+                    homeworkGrouping = text("homeworkGrouping", "day").takeIf { it in setOf("day", "subject", "type") } ?: "day",
+                )
+            }
+        }
+    }
 
     // Register the FCM token so the cron can push new grades.
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -150,7 +171,10 @@ fun LumarisApp(auth: AuthManager, api: ApiClient, mirror: LocalMirror, startDest
     }
 
     val theme = store.state.collectAsState().value.theme
-    androidx.compose.runtime.CompositionLocalProvider(LocalAppTheme provides theme) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalAppTheme provides theme,
+        LocalDisplayPreferences provides DisplayPreferencesState.current,
+    ) {
         AppShell(auth, api, store, session?.username, startDest)
     }
 }

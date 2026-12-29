@@ -124,6 +124,19 @@ class ApiClient(private val auth: AuthManager) {
         call("api/settings/customization", body = buildJsonObject { put("settings", settings) })
     }
 
+    /// Préférences par compte, synchronisées entre le site et les apps.
+    suspend fun workspacePrefs(): JsonObject {
+        val resp = call("api/settings/workspace", method = "GET") as? JsonObject ?: return JsonObject(emptyMap())
+        return resp["prefs"] as? JsonObject ?: JsonObject(emptyMap())
+    }
+
+    suspend fun workspacePrefPut(setting: String, value: JsonElement) {
+        call("api/settings/workspace", method = "PUT", body = buildJsonObject {
+            put("setting", setting)
+            put("value", value)
+        })
+    }
+
     /// GET /api/websites — saved websites [{name, url, ...}].
     suspend fun websites(): List<Row> {
         val resp = call("api/websites/", method = "GET") as? JsonObject ?: return emptyList()

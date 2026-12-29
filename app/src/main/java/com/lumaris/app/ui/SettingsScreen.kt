@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,12 +27,15 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -38,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -51,12 +57,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumaris.app.core.ApiClient
 import com.lumaris.app.core.LocalAppTheme
+import com.lumaris.app.core.DisplayPreferencesState
+import com.lumaris.app.core.LumarisDisplayPreferences
 import com.lumaris.app.core.Store
 import com.lumaris.app.core.str
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /// Réglages — mirrors SettingsView.swift: customization (background +
 /// typography) with live preview applied to the app theme.
@@ -80,6 +91,18 @@ fun SettingsScreen(store: Store, api: ApiClient) {
     var savedFlash by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var loaded by remember { mutableStateOf(false) }
+    var settingsSection by remember { mutableStateOf("appearance") }
+    var activeSubpart by remember { mutableStateOf("background") }
+    var subpartMenuOpen by remember { mutableStateOf(false) }
+    var compactDensity by remember { mutableStateOf(false) }
+    var reduceMotion by remember { mutableStateOf(false) }
+    var notesLayout by remember { mutableStateOf("list") }
+    var notesSort by remember { mutableStateOf("gradeDate") }
+    var homeworkGrouping by remember { mutableStateOf("day") }
+    var displayPreferencesLoaded by remember { mutableStateOf(false) }
+    var displayPreferencesError by remember { mutableStateOf<String?>(null) }
+    val settingsScroll = rememberScrollState()
+    val sectionOffsets = remember { mutableStateMapOf<String, Int>() }
 
     val orientations = listOf("0deg", "45deg", "90deg", "135deg", "180deg", "225deg", "270deg", "315deg")
     val weights = listOf("400" to "Normal", "500" to "Moyen", "600" to "Semibold", "700" to "Gras", "800" to "Très gras")
@@ -99,6 +122,46 @@ fun SettingsScreen(store: Store, api: ApiClient) {
         loaded = true
     }
     LaunchedEffect(Unit) { if (!loaded) load() }
+
+    LaunchedEffect(Unit) {
+        runCatching { api.workspacePrefs() }.onSuccess { prefs ->
+            val entry = prefs["app.settings.display"] as? JsonObject
+            val value = entry?.get("value") as? JsonObject
+            if (value != null) {
+                compactDensity = value["density"]?.jsonPrimitive?.contentOrNull == "compact"
+                reduceMotion = value["reduceMotion"]?.jsonPrimitive?.booleanOrNull == true
+                notesLayout = if (value["notesLayout"]?.jsonPrimitive?.contentOrNull == "subject") "table" else "list"
+                notesSort = if (value["notesSort"]?.jsonPrimitive?.contentOrNull == "addedAt") "addedAt" else "gradeDate"
+                homeworkGrouping = value["homeworkGrouping"]?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it == "subject" || it == "type" } ?: "day"
+            }
+            displayPreferencesLoaded = true
+        }.onFailure {
+            displayPreferencesError = "Préférences hors ligne"
+        }
+    }
+
+    LaunchedEffect(displayPreferencesLoaded, compactDensity, reduceMotion, notesLayout, notesSort, homeworkGrouping) {
+        if (!displayPreferencesLoaded) return@LaunchedEffect
+        DisplayPreferencesState.current = LumarisDisplayPreferences(
+            density = if (compactDensity) "compact" else "comfortable",
+            reduceMotion = reduceMotion,
+            notesLayout = notesLayout,
+            notesSort = notesSort,
+            homeworkGrouping = homeworkGrouping,
+        )
+        kotlinx.coroutines.delay(300)
+        runCatching {
+            api.workspacePrefPut("app.settings.display", buildJsonObject {
+                put("density", if (compactDensity) "compact" else "comfortable")
+                put("reduceMotion", reduceMotion)
+                put("notesLayout", if (notesLayout == "table") "subject" else "list")
+                put("notesSort", notesSort)
+                put("homeworkGrouping", homeworkGrouping)
+            })
+        }.onSuccess { displayPreferencesError = null }
+            .onFailure { displayPreferencesError = "Préférences non synchronisées" }
+    }
 
     fun payload(): JsonObject = buildJsonObject {
         put("background_type", backgroundType)
@@ -131,9 +194,62 @@ fun SettingsScreen(store: Store, api: ApiClient) {
             containerColor = Color.Transparent,
         ) { padding ->
             Column(
-                Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.padding(padding).fillMaxSize(),
             ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("appearance" to "Apparence", "experience" to "Interface", "school" to "École").forEach { (key, label) ->
+                        val selected = settingsSection == key
+                        TextButton(
+                            onClick = {
+                                settingsSection = key
+                                activeSubpart = when (key) {
+                                    "appearance" -> "background"
+                                    "experience" -> "interface"
+                                    else -> "notes"
+                                }
+                                scope.launch { settingsScroll.scrollTo(0) }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(label, color = if (selected) theme.accent else Color.White.copy(alpha = 0.76f), fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(settingsScroll).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val subparts = when (settingsSection) {
+                        "appearance" -> listOf("background" to "Arrière-plan", "typography" to "Typographie")
+                        "experience" -> listOf("interface" to "Interface", "accessibility" to "Accessibilité")
+                        else -> listOf("notes" to "Notes", "homework" to "Devoirs")
+                    }
+                    Box {
+                        TextButton(onClick = { subpartMenuOpen = true }) {
+                            val label = subparts.firstOrNull { it.first == activeSubpart }?.second ?: subparts.first().second
+                            Text("Sous-partie · $label", color = theme.accent, fontSize = 12.sp)
+                        }
+                        DropdownMenu(expanded = subpartMenuOpen, onDismissRequest = { subpartMenuOpen = false }) {
+                            subparts.forEach { (id, label) ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (id == activeSubpart) Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(16.dp))
+                                            Text(label)
+                                        }
+                                    },
+                                    onClick = {
+                                        activeSubpart = id
+                                        subpartMenuOpen = false
+                                        scope.launch { sectionOffsets[id]?.let { settingsScroll.animateScrollTo(it) } }
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    if (settingsSection == "appearance") {
                 // Live preview swatch
                 Box(
                     modifier = Modifier
@@ -146,6 +262,9 @@ fun SettingsScreen(store: Store, api: ApiClient) {
                         modifier = Modifier.align(Alignment.Center), fontWeight = FontWeight.SemiBold)
                 }
 
+                Box(Modifier.fillMaxWidth().onGloballyPositioned {
+                    sectionOffsets["background"] = it.positionInParent().y.toInt() + settingsScroll.value
+                }) {
                 GlassCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Arrière-plan", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
@@ -179,7 +298,11 @@ fun SettingsScreen(store: Store, api: ApiClient) {
                         }
                     }
                 }
+                }
 
+                Box(Modifier.fillMaxWidth().onGloballyPositioned {
+                    sectionOffsets["typography"] = it.positionInParent().y.toInt() + settingsScroll.value
+                }) {
                 GlassCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Typographie", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
@@ -216,6 +339,7 @@ fun SettingsScreen(store: Store, api: ApiClient) {
                         }
                     }
                 }
+                }
 
                 Button(
                     onClick = {
@@ -242,6 +366,54 @@ fun SettingsScreen(store: Store, api: ApiClient) {
                 }
 
                 error?.let { Text(it, color = Color(0xFFEF5350), fontSize = 13.sp) }
+                    } else if (settingsSection == "experience") {
+                        Box(Modifier.fillMaxWidth().onGloballyPositioned {
+                            sectionOffsets["interface"] = it.positionInParent().y.toInt() + settingsScroll.value
+                        }) {
+                            GlassCard {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("Interface", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
+                                    Text("Densité", color = Color.White, fontSize = 14.sp)
+                                    SegmentedPicker(listOf("Confortable" to "comfortable", "Compacte" to "compact"), if (compactDensity) "compact" else "comfortable") {
+                                        compactDensity = it == "compact"
+                                    }
+                                    Text("Accessibilité", color = Color.White, fontSize = 14.sp)
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Réduire les animations", color = Color.White.copy(alpha = .86f), fontSize = 13.sp)
+                                        Switch(checked = reduceMotion, onCheckedChange = { reduceMotion = it })
+                                    }
+                                    displayPreferencesError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp) }
+                                }
+                            }
+                        }
+                    } else {
+                        Box(Modifier.fillMaxWidth().onGloballyPositioned {
+                            sectionOffsets["notes"] = it.positionInParent().y.toInt() + settingsScroll.value
+                        }) {
+                            GlassCard {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("Notes", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
+                                    Text("Présentation", color = Color.White.copy(alpha = .86f), fontSize = 13.sp)
+                                    SegmentedPicker(listOf("Liste" to "list", "Tableau par matière" to "table"), notesLayout) { notesLayout = it }
+                                    Text("Trier par", color = Color.White.copy(alpha = .86f), fontSize = 13.sp)
+                                    SegmentedPicker(listOf("Date de la note" to "gradeDate", "Date d’ajout" to "addedAt"), notesSort) { notesSort = it }
+                                }
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().onGloballyPositioned {
+                            sectionOffsets["homework"] = it.positionInParent().y.toInt() + settingsScroll.value
+                        }) {
+                            GlassCard {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("Devoirs", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
+                                    Text("Regrouper par défaut", color = Color.White.copy(alpha = .86f), fontSize = 13.sp)
+                                    SegmentedPicker(listOf("Jour" to "day", "Matière" to "subject", "Type" to "type"), homeworkGrouping) { homeworkGrouping = it }
+                                    displayPreferencesError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp) }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
