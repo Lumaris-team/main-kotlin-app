@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mic
@@ -134,6 +135,10 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
     var permissionGranted by remember { mutableStateOf(false) }
     var startAfterPermission by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<JsonObject?>(null) }
+    var writePolicy by remember { mutableStateOf("confirm_written") }
+    var initiative by remember { mutableStateOf("balanced") }
+    var showPolicy by remember { mutableStateOf(false) }
+    var confirmationListening by remember { mutableStateOf(false) }
     var silenceJob by remember { mutableStateOf<Job?>(null) }
     var restartListening by remember { mutableStateOf<(() -> Unit)?>(null) }
     val palette = lumaPalettes.firstOrNull { it.id == paletteId } ?: lumaPalettes.first()
@@ -146,6 +151,13 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
                 voice.locale.language == "fr" && voice.name.contains("female", true)
             }?.let(engine::setVoice)
         }
+    }
+
+    suspend fun confirmDirect() {
+        val request = pending ?: return
+        runCatching { api.lumaConfirm(request.str("id"), true) }
+            .onSuccess { pending = null; phase = "Prête quand tu veux" }
+            .onFailure { error = it.message ?: "L’enregistrement a échoué." }
     }
 
     suspend fun send(raw: String, fromVoice: Boolean) {
@@ -161,8 +173,17 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
             tts.speak("Je réfléchis.", TextToSpeech.QUEUE_FLUSH, null, "luma-thinking")
         }
         try {
-            val result = api.lumaTurn(text)
+            val result = api.lumaTurn(text, writePolicy, initiative)
             if (listenOnly) return
+            val events = result["events"] as? kotlinx.serialization.json.JsonArray
+            events?.forEach { node ->
+                val event = node as? JsonObject ?: return@forEach
+                val line = event.str("text")
+                if (line.isNotBlank()) {
+                    phase = line
+                    if (fromVoice && !muted) tts.speak(line, TextToSpeech.QUEUE_ADD, null, "luma-event-${System.nanoTime()}")
+                }
+            }
             val reply = result.str("text").ifEmpty { "Je n’ai pas pu répondre pour le moment." }
             if (result["show"]?.toString() != "false") {
                 val assistantLine = LumaLine("a-${System.nanoTime()}", "assistant", reply)
@@ -174,10 +195,11 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
                 liveReplyVisible = false
             }
             pending = result["pending"] as? JsonObject
+            confirmationListening = pending?.get("confirmation_mode")?.toString()?.trim('"') == "confirm_voice"
             phase = "Je te réponds"
             if (fromVoice && !muted) {
                 speaking = true
-                tts.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "luma-reply")
+                tts.speak(reply, TextToSpeech.QUEUE_ADD, null, "luma-reply")
             } else {
                 phase = "Prête quand tu veux"
             }
@@ -191,7 +213,14 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
                 restartListening?.invoke()
             } else if (fromVoice && muted) {
                 phase = "Je t’écoute"
-                restartListening?.invoke()
+                if (pending?.get("confirmation_mode")?.toString()?.trim('"') == "direct") {
+                    scope.launch { confirmDirect() }
+                } else if (confirmationListening) {
+                    phase = "Dis oui ou non"
+                    restartListening?.invoke()
+                } else restartListening?.invoke()
+            } else if (!fromVoice && pending?.get("confirmation_mode")?.toString()?.trim('"') == "direct") {
+                scope.launch { confirmDirect() }
             }
         }
     }
@@ -229,7 +258,23 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
             // from the latest partial transcript after the three-second gap.
             recognizer?.cancel()
             listening = false
-            if (listenOnly) {
+            if (confirmationListening) {
+                val answer = heard.lowercase(Locale.forLanguageTag("fr-FR"))
+                recognizer?.cancel(); listening = false; confirmationListening = false
+                val request = pending
+                if (request != null) {
+                    val yes = answer.startsWith("oui") || answer.startsWith("ok") || answer.startsWith("confirme") || answer.startsWith("enregistre")
+                    val no = answer.startsWith("non") || answer.startsWith("annule") || answer.startsWith("stop")
+                    if (yes || no) scope.launch {
+                        runCatching { api.lumaConfirm(request.str("id"), yes) }
+                        pending = null
+                        phase = "Prête quand tu veux"
+                    } else {
+                        error = "Dis oui pour enregistrer, ou non pour annuler."
+                        phase = "Dis oui ou non"
+                    }
+                }
+            } else if (listenOnly) {
                 lockedText = listOf(lockedText, heard).filter(String::isNotBlank).joinToString(" ")
                 transcript = ""
                 phase = "Écoute seule · je garde le silence"
@@ -326,6 +371,10 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
             val paletteValue = ((prefs["luma.appearance"] as? JsonObject)?.get("value")).asString()
             if (lumaPalettes.any { it.id == paletteValue }) paletteId = paletteValue
             muted = ((prefs["luma.voice.muted"] as? JsonObject)?.get("value")).asString() == "true"
+            val policy = ((prefs["luma.write.policy"] as? JsonObject)?.get("value")).asString()
+            if (policy in listOf("read_only", "confirm_written", "confirm_voice", "direct")) writePolicy = policy
+            val level = ((prefs["luma.initiative"] as? JsonObject)?.get("value")).asString()
+            if (level in listOf("guided", "balanced", "autonomous")) initiative = level
         }
     }
 
@@ -346,7 +395,16 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
             override fun onDone(utteranceId: String?) {
                 speaking = false
                 if (utteranceId == "luma-reply" && !muted && !listenOnly) {
-                    phase = "Je t’écoute"
+                    if (pending?.get("confirmation_mode")?.toString()?.trim('"') == "direct") {
+                        scope.launch { confirmDirect() }
+                    } else if (confirmationListening) {
+                        tts.speak("Dis oui pour enregistrer, ou non pour annuler.", TextToSpeech.QUEUE_ADD, null, "luma-confirm-prompt")
+                    } else {
+                        phase = "Je t’écoute"
+                        startListening()
+                    }
+                } else if (utteranceId == "luma-confirm-prompt" && confirmationListening) {
+                    phase = "Dis oui ou non"
                     startListening()
                 } else if (!busy) phase = if (listenOnly) "Écoute seule · je garde le silence" else "Prête quand tu veux"
             }
@@ -363,6 +421,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
                     title = { Text("Luma", color = Color.White, fontWeight = FontWeight.Bold) },
                     actions = {
                         IconButton(onClick = { showPalette = true }) { Icon(Icons.Default.Palette, "Apparence", tint = Color.White) }
+                        IconButton(onClick = { showPolicy = true }) { Icon(Icons.Default.Edit, "Autorisations d’écriture", tint = Color.White) }
                         IconButton(onClick = { showReset = true }) { Icon(Icons.Default.DeleteOutline, "Effacer la conversation", tint = Color.White) }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
@@ -545,6 +604,36 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
                 } }) { Text("Effacer") }
             },
             dismissButton = { TextButton(onClick = { showReset = false }) { Text("Garder") } },
+        )
+    }
+
+    if (showPolicy) {
+        AlertDialog(
+            onDismissRequest = { showPolicy = false },
+            title = { Text("Autorisations de Luma") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Écritures", fontWeight = FontWeight.Bold)
+                    listOf(
+                        "read_only" to "Lecture seule",
+                        "confirm_written" to "Demander dans l’interface",
+                        "confirm_voice" to "Demander oralement",
+                        "direct" to "Enregistrer directement après contrôle",
+                    ).forEach { (id, label) ->
+                        TextButton(onClick = { writePolicy = id; scope.launch { runCatching { api.workspacePrefPut("luma.write.policy", kotlinx.serialization.json.JsonPrimitive(id)) } } }) {
+                            Text(if (writePolicy == id) "✓ $label" else label)
+                        }
+                    }
+                    Text("Initiative", fontWeight = FontWeight.Bold)
+                    listOf("guided" to "Guidée", "balanced" to "Équilibrée", "autonomous" to "Étendue").forEach { (id, label) ->
+                        TextButton(onClick = { initiative = id; scope.launch { runCatching { api.workspacePrefPut("luma.initiative", kotlinx.serialization.json.JsonPrimitive(id)) } } }) {
+                            Text(if (initiative == id) "✓ $label" else label)
+                        }
+                    }
+                    Text("Luma peut expliquer les champs des tâches, évaluations et événements. Les suppressions, secrets et données d’authentification restent bloqués.", fontSize = 12.sp)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showPolicy = false }) { Text("Terminé") } },
         )
     }
 }

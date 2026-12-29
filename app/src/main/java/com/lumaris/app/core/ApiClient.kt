@@ -115,8 +115,12 @@ class ApiClient(private val auth: AuthManager) {
         return (resp["marks"] as? JsonArray)?.objects() ?: emptyList()
     }
 
-    suspend fun lumaTurn(text: String): JsonObject =
-        (call("api/luma/turn", body = buildJsonObject { put("text", text) }) as? JsonObject)
+    suspend fun lumaTurn(text: String, writePolicy: String = "confirm_written", initiative: String = "balanced"): JsonObject =
+        (call("api/luma/turn", body = buildJsonObject {
+            put("text", text)
+            put("write_policy", writePolicy)
+            put("initiative", initiative)
+        }) as? JsonObject)
             ?: JsonObject(emptyMap())
 
     suspend fun lumaHistory(): List<Row> {
