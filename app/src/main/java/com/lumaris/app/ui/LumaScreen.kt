@@ -156,10 +156,10 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
             if (statusCode == TextToSpeech.SUCCESS) {
                 engine.language = Locale.forLanguageTag("fr-FR")
                 engine.setSpeechRate(0.94f)
-                // Route speech as assistant audio while leaving the device
-                // stream volume entirely under the user's Android controls.
+                // Volume multimédia normal : le flux « assistant » a son propre
+                // volume, parfois à zéro. Lumaris ne modifie jamais ce volume.
                 engine.setAudioAttributes(AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build())
                 engine.voices?.firstOrNull { voice ->
