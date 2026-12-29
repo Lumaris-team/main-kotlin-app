@@ -104,6 +104,35 @@ class ApiClient(private val auth: AuthManager) {
     suspend fun edPost(subpath: String, payload: JsonObject): JsonObject =
         (call("api/ed/$subpath", body = payload) as? JsonObject) ?: JsonObject(emptyMap())
 
+    /// ÉcoleDirecte feeds already synchronized to the account mirror. These
+    /// endpoints never receive an ED password, token, GTK or profile identity.
+    suspend fun edHomeworks(): JsonObject = edGet("homeworks", mapOf("filter" to "true"))
+
+    suspend fun edGrades(): JsonObject = edGet("grades", mapOf("filter" to "true"))
+
+    suspend fun edMarks(): List<Row> {
+        val resp = edGet("marks")
+        return (resp["marks"] as? JsonArray)?.objects() ?: emptyList()
+    }
+
+    suspend fun lumaTurn(text: String): JsonObject =
+        (call("api/luma/turn", body = buildJsonObject { put("text", text) }) as? JsonObject)
+            ?: JsonObject(emptyMap())
+
+    suspend fun lumaHistory(): List<Row> {
+        val resp = call("api/luma/history", method = "GET") as? JsonObject ?: return emptyList()
+        return (resp["messages"] as? JsonArray)?.objects() ?: emptyList()
+    }
+
+    suspend fun lumaConfirm(id: String, confirm: Boolean): JsonObject =
+        (call("api/luma/confirm", body = buildJsonObject {
+            put("id", id); put("confirm", confirm)
+        }) as? JsonObject) ?: JsonObject(emptyMap())
+
+    suspend fun lumaReset() {
+        call("api/luma/reset", body = JsonObject(emptyMap()))
+    }
+
     /// POST /api/learning/<action> — chapters, flashcards, learn sessions.
     suspend fun learning(action: String, payload: JsonObject = JsonObject(emptyMap())): JsonObject =
         (call("api/learning/$action", body = payload) as? JsonObject) ?: JsonObject(emptyMap())

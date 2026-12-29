@@ -1,0 +1,498 @@
+package com.lumaris.app.ui
+
+import android.Manifest
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lumaris.app.core.ApiClient
+import com.lumaris.app.core.LocalAppTheme
+import com.lumaris.app.core.str
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.contentOrNull
+import java.util.Locale
+
+private data class LumaPaletteOption(val id: String, val title: String, val colors: List<Color>)
+
+private val lumaPalettes = listOf(
+    LumaPaletteOption("aurora", "Aurore", listOf(Color(0xFF80E9FF), Color(0xFF6D63FF), Color(0xFFEC71FF))),
+    LumaPaletteOption("ocean", "Océan", listOf(Color(0xFF70F1E2), Color(0xFF1899FF), Color(0xFF5266FF))),
+    LumaPaletteOption("solar", "Solaire", listOf(Color(0xFFFFD166), Color(0xFFFF6B6B), Color(0xFFB05CFF))),
+    LumaPaletteOption("forest", "Forêt", listOf(Color(0xFFA8FF78), Color(0xFF36D1A5), Color(0xFF3D72FF))),
+    LumaPaletteOption("rose", "Nébuleuse", listOf(Color(0xFFFF9BCB), Color(0xFFB485FF), Color(0xFF63C7FF))),
+)
+
+private data class LumaLine(val id: String, val role: String, val text: String)
+
+/// Assistant vocal à conversation unique. Les commandes et garde-fous restent
+/// sur les routes Luma déjà partagées avec le site et l'app Swift.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LumaScreen(api: ApiClient) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val theme = LocalAppTheme.current
+    val recognizer = remember(context) {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
+    }
+    var lines by remember { mutableStateOf(emptyList<LumaLine>()) }
+    var draft by remember { mutableStateOf("") }
+    var transcript by remember { mutableStateOf("") }
+    var lockedText by remember { mutableStateOf("") }
+    var listening by remember { mutableStateOf(false) }
+    var listenOnly by remember { mutableStateOf(false) }
+    var muted by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var speaking by remember { mutableStateOf(false) }
+    var phase by remember { mutableStateOf("Prête quand tu veux") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var paletteId by remember { mutableStateOf("aurora") }
+    var showPalette by remember { mutableStateOf(false) }
+    var showReset by remember { mutableStateOf(false) }
+    var permissionGranted by remember { mutableStateOf(false) }
+    var startAfterPermission by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<JsonObject?>(null) }
+    var silenceJob by remember { mutableStateOf<Job?>(null) }
+    val palette = lumaPalettes.firstOrNull { it.id == paletteId } ?: lumaPalettes.first()
+
+    val tts = remember(context) {
+        TextToSpeech(context) {}.also { engine ->
+            engine.language = Locale.forLanguageTag("fr-FR")
+            engine.setSpeechRate(0.94f)
+            engine.voices?.firstOrNull { voice ->
+                voice.locale.language == "fr" && voice.name.contains("female", true)
+            }?.let(engine::setVoice)
+        }
+    }
+
+    suspend fun send(raw: String, fromVoice: Boolean) {
+        val text = raw.trim()
+        if (text.isEmpty() || busy || listenOnly) return
+        if (!fromVoice) draft = ""
+        lines = lines + LumaLine("u-${System.nanoTime()}", "user", text)
+        busy = true
+        error = null
+        phase = "Je réfléchis"
+        if (fromVoice && !muted) {
+            tts.speak("Je réfléchis.", TextToSpeech.QUEUE_FLUSH, null, "luma-thinking")
+        }
+        try {
+            val result = api.lumaTurn(text)
+            val reply = result.str("text").ifEmpty { "Je n’ai pas pu répondre pour le moment." }
+            lines = lines + LumaLine("a-${System.nanoTime()}", "assistant", reply)
+            pending = result["pending"] as? JsonObject
+            phase = "Je te réponds"
+            if (fromVoice && !muted) {
+                speaking = true
+                tts.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "luma-reply")
+            } else {
+                phase = "Prête quand tu veux"
+            }
+        } catch (e: Exception) {
+            error = e.message ?: "Luma est momentanément indisponible."
+            phase = "En attente"
+        } finally {
+            busy = false
+        }
+    }
+
+    fun listenIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fr-FR")
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fr-FR")
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+    }
+
+    fun startListening() {
+        if (recognizer == null || busy || speaking) return
+        silenceJob?.cancel()
+        transcript = ""
+        error = null
+        phase = if (listenOnly) "Écoute seule · je garde le silence" else "Je t’écoute"
+        listening = true
+        runCatching { recognizer.startListening(listenIntent()) }
+            .onFailure { listening = false; error = "Impossible de démarrer la reconnaissance vocale." }
+    }
+
+    fun armSilence() {
+        silenceJob?.cancel()
+        val heard = transcript.trim()
+        if (heard.isEmpty()) return
+        silenceJob = scope.launch {
+            delay(3_000)
+            if (!listening) return@launch
+            // Cancel avoids a late onResults callback racing the request made
+            // from the latest partial transcript after the three-second gap.
+            recognizer?.cancel()
+            listening = false
+            if (listenOnly) {
+                lockedText = listOf(lockedText, heard).filter(String::isNotBlank).joinToString(" ")
+                transcript = ""
+                phase = "Écoute seule · je garde le silence"
+                delay(180)
+                startListening()
+            } else {
+                transcript = ""
+                send(heard, fromVoice = true)
+            }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        permissionGranted = allowed
+        if (allowed && startAfterPermission) {
+            startAfterPermission = false
+            startListening()
+        } else if (!allowed) {
+            startAfterPermission = false
+            error = "Autorise le micro pour parler avec Luma."
+        }
+    }
+
+    DisposableEffect(recognizer) {
+        if (recognizer != null) {
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) { listening = true }
+                override fun onBeginningOfSpeech() { phase = if (listenOnly) "Je t’entends" else "Je t’écoute" }
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() { armSilence() }
+                override fun onError(code: Int) {
+                    listening = false
+                    if (listenOnly && !busy) {
+                        scope.launch { delay(240); startListening() }
+                    } else if (transcript.isNotBlank()) {
+                        listening = true
+                        armSilence()
+                    } else if (code != SpeechRecognizer.ERROR_CLIENT) {
+                        phase = "Prête quand tu veux"
+                    }
+                }
+                override fun onResults(results: Bundle?) {
+                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    if (text.isNotBlank()) transcript = text
+                    listening = true
+                    armSilence()
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    if (text.isNotBlank()) { transcript = text; phase = if (listenOnly) "Je t’entends" else "Je t’écoute"; armSilence() }
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+        }
+        onDispose {
+            silenceJob?.cancel()
+            recognizer?.cancel()
+            recognizer?.destroy()
+            tts.stop()
+            tts.shutdown()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { api.lumaHistory() }.onSuccess { history ->
+            lines = history.mapNotNull { row ->
+                val role = row.str("role")
+                val text = row.str("text")
+                if (role.isBlank() || text.isBlank()) null else LumaLine(row.str("id").ifBlank { "${role}-${text.hashCode()}" }, role, text)
+            }
+        }
+        runCatching { api.workspacePrefs() }.onSuccess { prefs ->
+            val paletteValue = ((prefs["luma.appearance"] as? JsonObject)?.get("value")).asString()
+            if (lumaPalettes.any { it.id == paletteValue }) paletteId = paletteValue
+            muted = ((prefs["luma.voice.muted"] as? JsonObject)?.get("value")).asString() == "true"
+        }
+    }
+
+    DisposableEffect(speaking) {
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) { speaking = true }
+            override fun onDone(utteranceId: String?) {
+                speaking = false
+                if (utteranceId == "luma-reply" && !muted && !listenOnly) {
+                    phase = "Je t’écoute"
+                    startListening()
+                } else if (!busy) phase = if (listenOnly) "Écoute seule · je garde le silence" else "Prête quand tu veux"
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) { speaking = false; phase = "Prête quand tu veux" }
+        })
+        onDispose { }
+    }
+
+    ThemedBackground {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Luma", color = Color.White, fontWeight = FontWeight.Bold) },
+                    actions = {
+                        IconButton(onClick = { showPalette = true }) { Icon(Icons.Default.Palette, "Apparence", tint = Color.White) }
+                        IconButton(onClick = { showReset = true }) { Icon(Icons.Default.DeleteOutline, "Effacer la conversation", tint = Color.White) }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                )
+            },
+            containerColor = Color.Transparent,
+        ) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                // La galaxie reste la pièce centrale du mode vocal.
+                Column(
+                    Modifier.fillMaxWidth().weight(if (lines.isEmpty()) 1f else 0.62f).padding(horizontal = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    LumaGalaxyCanvas(palette.colors, phase, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 18.dp))
+                    Text(phase, color = palette.colors.first(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.1.sp)
+                    if (listening && transcript.isNotBlank()) {
+                        Text(transcript, color = Color.White.copy(alpha = 0.75f), textAlign = TextAlign.Center, fontSize = 13.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp))
+                    }
+                }
+
+                if (lines.isNotEmpty()) {
+                    LazyColumn(
+                        Modifier.fillMaxWidth().weight(0.75f).padding(horizontal = 14.dp),
+                        reverseLayout = true,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(lines.reversed(), key = { it.id }) { line ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = if (line.role == "user") Arrangement.End else Arrangement.Start) {
+                                Text(line.text, color = Color.White, fontSize = 14.sp,
+                                    modifier = Modifier.clip(RoundedCornerShape(18.dp))
+                                        .background(if (line.role == "user") palette.colors.first().copy(alpha = 0.23f) else Color.White.copy(alpha = 0.10f))
+                                        .padding(horizontal = 14.dp, vertical = 10.dp))
+                            }
+                        }
+                    }
+                }
+
+                pending?.let { request ->
+                    val id = request.str("id")
+                    GlassCard(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), contentPadding = 12) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Action à confirmer", color = palette.colors.first(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(request.str("summary").ifBlank { "Luma propose une modification." }, color = Color.White, fontSize = 14.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { scope.launch { runCatching { api.lumaConfirm(id, false) }; pending = null } }) { Text("Annuler") }
+                                Button(onClick = { scope.launch {
+                                    try {
+                                        val result = api.lumaConfirm(id, true)
+                                        lines = lines + LumaLine("a-${System.nanoTime()}", "assistant", if (result.str("confirmed") == "true") "C’est fait." else "D’accord, je n’ai rien changé.")
+                                        pending = null
+                                    } catch (e: Exception) { error = e.message }
+                                } }) { Text("Confirmer") }
+                            }
+                        }
+                    }
+                }
+
+                error?.let { Text(it, color = Color(0xFFFF8FA3), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    IconButton(onClick = {
+                        listenOnly = !listenOnly
+                        if (listenOnly) {
+                            lockedText = ""; error = null
+                            if (!listening) {
+                                if (permissionGranted || androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) startListening()
+                                else { startAfterPermission = true; permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+                            }
+                        } else {
+                            val captured = listOf(lockedText, transcript).filter(String::isNotBlank).joinToString(" ")
+                            lockedText = ""; transcript = ""
+                            if (captured.isNotBlank()) { recognizer?.cancel(); listening = false; scope.launch { send(captured, true) } }
+                            else if (!listening) startListening()
+                        }
+                    }) {
+                        Icon(if (listenOnly) Icons.Default.Lock else Icons.Default.LockOpen, if (listenOnly) "Écoute seule active" else "Activer l’écoute seule", tint = if (listenOnly) palette.colors.first() else Color.White.copy(alpha = 0.75f))
+                    }
+                    IconButton(onClick = {
+                        muted = !muted
+                        scope.launch { runCatching { api.workspacePrefPut("luma.voice.muted", kotlinx.serialization.json.JsonPrimitive(muted)) } }
+                        if (muted) { tts.stop(); speaking = false }
+                    }) { Icon(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, if (muted) "Rétablir la voix" else "Couper la voix", tint = Color.White.copy(alpha = 0.75f)) }
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        singleLine = true,
+                        enabled = !busy,
+                        textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 14.sp),
+                        decorationBox = { inner -> Box(Modifier.fillMaxWidth()) { if (draft.isEmpty()) Text("Écrire à Luma…", color = Color.White.copy(alpha = 0.45f), fontSize = 14.sp); inner() } },
+                        modifier = Modifier.weight(1f).clip(CircleShape).background(Color.White.copy(alpha = 0.10f)).padding(horizontal = 14.dp, vertical = 11.dp),
+                    )
+                    IconButton(enabled = draft.isNotBlank() && !busy, onClick = { scope.launch { send(draft, false) } }) {
+                        Icon(Icons.AutoMirrored.Filled.Send, "Envoyer", tint = if (draft.isNotBlank()) palette.colors.first() else Color.White.copy(alpha = 0.35f))
+                    }
+                    IconButton(enabled = !busy, onClick = {
+                        if (listening) { silenceJob?.cancel(); recognizer?.cancel(); listening = false; transcript = ""; phase = "Prête quand tu veux" }
+                        else if (permissionGranted || androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) startListening()
+                        else { startAfterPermission = true; permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+                    }) {
+                        Icon(if (listening) Icons.Default.Stop else Icons.Default.Mic, if (listening) "Arrêter l’écoute" else "Parler à Luma", tint = if (listening) Color(0xFFFF798E) else palette.colors.first())
+                    }
+                }
+                Text("Luma attend trois secondes de silence avant de répondre. Le micro s’arrête pendant sa réponse.", color = Color.White.copy(alpha = 0.48f), fontSize = 10.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp, start = 10.dp, end = 10.dp))
+            }
+        }
+    }
+
+    if (showPalette) {
+        AlertDialog(
+            onDismissRequest = { showPalette = false },
+            title = { Text("Couleur de la galaxie") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    lumaPalettes.forEach { option ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                                paletteId = option.id
+                                showPalette = false
+                                scope.launch { runCatching { api.workspacePrefPut("luma.appearance", kotlinx.serialization.json.JsonPrimitive(option.id)) } }
+                            }.padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(28.dp).clip(CircleShape).background(Brush.linearGradient(option.colors)))
+                            Text(option.title, Modifier.padding(start = 10.dp).weight(1f))
+                            if (paletteId == option.id) Text("Choisi", color = option.colors.first(), fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showPalette = false }) { Text("Fermer") } },
+        )
+    }
+
+    if (showReset) {
+        AlertDialog(
+            onDismissRequest = { showReset = false },
+            title = { Text("Effacer la conversation Luma ?") },
+            text = { Text("Les messages enregistrés dans ton compte et leur mémoire sémantique seront supprimés.") },
+            confirmButton = {
+                TextButton(onClick = { scope.launch {
+                    try { api.lumaReset(); lines = emptyList(); pending = null; error = null }
+                    catch (e: Exception) { error = e.message }
+                    showReset = false
+                } }) { Text("Effacer") }
+            },
+            dismissButton = { TextButton(onClick = { showReset = false }) { Text("Garder") } },
+        )
+    }
+}
+
+@Composable
+private fun LumaGalaxyCanvas(colors: List<Color>, phase: String, modifier: Modifier = Modifier) {
+    val duration = when {
+        phase.contains("réfléchis", true) -> 1800
+        phase.contains("t’entends", true) || phase.contains("écoute", true) -> 3600
+        else -> 9000
+    }
+    val transition = rememberInfiniteTransition(label = "luma-galaxy")
+    val rotation by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(duration, easing = LinearEasing), RepeatMode.Restart), label = "rotation")
+    Canvas(modifier) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val r = minOf(size.width, size.height) * 0.32f
+        val tube = minOf(size.width, size.height) * 0.13f
+        val angle = Math.toRadians(rotation.toDouble())
+        for (uIndex in 0 until 210) {
+            val u = (uIndex / 210.0) * Math.PI * 2.0 + angle
+            for (vIndex in 0 until 7) {
+                val v = ((vIndex / 6.0) * 2.0 - 1.0) * tube
+                val x0 = (r + v * kotlin.math.cos(u / 2.0)) * kotlin.math.cos(u)
+                val y0 = (r + v * kotlin.math.cos(u / 2.0)) * kotlin.math.sin(u)
+                val z0 = v * kotlin.math.sin(u / 2.0)
+                val depth = 1.0 + z0 / (tube * 5.0)
+                val x = cx + ((x0 + z0 * 0.32) * depth).toFloat()
+                val y = cy + ((y0 - z0 * 0.24) * depth).toFloat()
+                val alpha = (0.32f + (vIndex % 3) * 0.18f).coerceIn(0.25f, 0.8f)
+                val color = colors[(uIndex / 23 + vIndex) % colors.size].copy(alpha = alpha)
+                drawCircle(color, radius = if (vIndex == 3) 2.0.dp.toPx() else 1.35.dp.toPx(), center = Offset(x, y))
+            }
+        }
+        drawCircle(colors.first().copy(alpha = 0.10f), radius = r * 1.47f, center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
+    }
+}
+
+private fun kotlinx.serialization.json.JsonElement?.asString(): String =
+    (this as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull.orEmpty()
