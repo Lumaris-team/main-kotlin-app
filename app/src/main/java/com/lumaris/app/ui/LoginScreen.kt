@@ -98,8 +98,11 @@ fun LoginScreen(auth: AuthManager, onLoggedIn: () -> Unit) {
         Spacer(Modifier.height(20.dp))
         Button(
             onClick = {
+                // Garde synchrone : enabled se met à jour à la recomposition,
+                // un second tap rapide ne doit pas lancer une 2e requête.
+                if (busy) return@Button
+                busy = true; error = null
                 scope.launch {
-                    busy = true; error = null
                     try {
                         auth.login(username.trim(), password)
                         onLoggedIn()
