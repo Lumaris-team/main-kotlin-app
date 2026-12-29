@@ -238,6 +238,30 @@ class ApiClient(private val auth: AuthManager) {
     suspend fun aiCategories(): JsonObject =
         (call("api/ai/categories", method = "GET") as? JsonObject) ?: JsonObject(emptyMap())
 
+    suspend fun aiProviders(): List<Row> {
+        val resp = call("api/settings/ai-providers", method = "GET") as? JsonObject ?: return emptyList()
+        return (resp["providers"] as? JsonArray)?.objects() ?: emptyList()
+    }
+
+    suspend fun aiModels(provider: String): List<Row> {
+        val encoded = java.net.URLEncoder.encode(provider, "UTF-8")
+        val resp = call("api/settings/ai-models?provider=$encoded", method = "GET") as? JsonObject ?: return emptyList()
+        return (resp["models"] as? JsonArray)?.objects() ?: emptyList()
+    }
+
+    suspend fun aiTranslate(text: String, source: String, target: String): JsonObject =
+        (call("api/ai/translate", body = buildJsonObject {
+            put("text", text)
+            put("source", source)
+            put("target", target)
+            put("preserveTechnical", true)
+        }) as? JsonObject) ?: JsonObject(emptyMap())
+
+    suspend fun quizCreate(payload: JsonObject): JsonObject =
+        (call("api/quiz/create", body = payload) as? JsonObject) ?: JsonObject(emptyMap())
+
+    suspend fun lumaQuizWorkerBase(): String? = auth.session()?.username?.let(Config::lumaquizWorkerBase)
+
     data class AiReply(val text: String, val conversationId: String?)
 
     /// POST /api/ai/chat — {prompt, model, category, conversationId, ...}

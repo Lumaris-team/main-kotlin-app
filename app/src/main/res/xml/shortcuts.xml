@@ -65,6 +65,32 @@
             <extra android:name="dest" android:value="ai" />
         </intent>
     </shortcut>
+    <shortcut
+        android:shortcutId="luma"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_luma"
+        android:shortcutLongLabel="@string/shortcut_luma">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="luma" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="lumaquiz"
+        android:enabled="true"
+        android:icon="@drawable/lumaris_logo"
+        android:shortcutShortLabel="@string/shortcut_lumaquiz"
+        android:shortcutLongLabel="@string/shortcut_lumaquiz">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.lumaris.app"
+            android:targetClass="com.lumaris.app.MainActivity">
+            <extra android:name="dest" android:value="lumaquiz" />
+        </intent>
+    </shortcut>
 
     <!-- Data shortcuts: open the shortcut result screen (format + filters) -->
     <shortcut

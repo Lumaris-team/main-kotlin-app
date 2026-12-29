@@ -19,4 +19,7 @@ object Config {
 
     fun mainWorkerBase(username: String) =
         "https://main-client-worker.${encoded(username)}-cloudflare-account.workers.dev"
+
+    fun lumaquizWorkerBase(username: String) =
+        "https://lumaquiz-client-worker.${encoded(username)}-cloudflare-account.workers.dev"
 }

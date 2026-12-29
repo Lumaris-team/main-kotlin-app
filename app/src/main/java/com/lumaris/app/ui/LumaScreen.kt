@@ -102,7 +102,7 @@ private data class LumaLine(val id: String, val role: String, val text: String)
 /// sur les routes Luma déjà partagées avec le site et l'app Swift.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LumaScreen(api: ApiClient) {
+fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val theme = LocalAppTheme.current
@@ -127,6 +127,7 @@ fun LumaScreen(api: ApiClient) {
     var startAfterPermission by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<JsonObject?>(null) }
     var silenceJob by remember { mutableStateOf<Job?>(null) }
+    var restartListening by remember { mutableStateOf<(() -> Unit)?>(null) }
     val palette = lumaPalettes.firstOrNull { it.id == paletteId } ?: lumaPalettes.first()
 
     val tts = remember(context) {
@@ -152,6 +153,7 @@ fun LumaScreen(api: ApiClient) {
         }
         try {
             val result = api.lumaTurn(text)
+            if (listenOnly) return
             val reply = result.str("text").ifEmpty { "Je n’ai pas pu répondre pour le moment." }
             lines = lines + LumaLine("a-${System.nanoTime()}", "assistant", reply)
             pending = result["pending"] as? JsonObject
@@ -167,6 +169,13 @@ fun LumaScreen(api: ApiClient) {
             phase = "En attente"
         } finally {
             busy = false
+            if (listenOnly) {
+                phase = "Écoute seule · je garde le silence"
+                restartListening?.invoke()
+            } else if (fromVoice && muted) {
+                phase = "Je t’écoute"
+                restartListening?.invoke()
+            }
         }
     }
 
@@ -189,6 +198,7 @@ fun LumaScreen(api: ApiClient) {
         runCatching { recognizer.startListening(listenIntent()) }
             .onFailure { listening = false; error = "Impossible de démarrer la reconnaissance vocale." }
     }
+    restartListening = { startListening() }
 
     fun armSilence() {
         silenceJob?.cancel()
@@ -225,6 +235,18 @@ fun LumaScreen(api: ApiClient) {
         }
     }
 
+    LaunchedEffect(startListeningOnAppear) {
+        if (startListeningOnAppear && !listening) {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                permissionGranted = true
+                startListening()
+            } else {
+                startAfterPermission = true
+                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
     DisposableEffect(recognizer) {
         if (recognizer != null) {
             recognizer.setRecognitionListener(object : RecognitionListener {
@@ -235,6 +257,7 @@ fun LumaScreen(api: ApiClient) {
                 override fun onEndOfSpeech() { armSilence() }
                 override fun onError(code: Int) {
                     listening = false
+                    if (code == SpeechRecognizer.ERROR_CLIENT) return
                     if (listenOnly && !busy) {
                         scope.launch { delay(240); startListening() }
                     } else if (transcript.isNotBlank()) {
@@ -373,6 +396,7 @@ fun LumaScreen(api: ApiClient) {
                         listenOnly = !listenOnly
                         if (listenOnly) {
                             lockedText = ""; error = null
+                            if (speaking) { tts.stop(); speaking = false }
                             if (!listening) {
                                 if (permissionGranted || androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) startListening()
                                 else { startAfterPermission = true; permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
@@ -389,7 +413,12 @@ fun LumaScreen(api: ApiClient) {
                     IconButton(onClick = {
                         muted = !muted
                         scope.launch { runCatching { api.workspacePrefPut("luma.voice.muted", kotlinx.serialization.json.JsonPrimitive(muted)) } }
-                        if (muted) { tts.stop(); speaking = false }
+                        if (muted) {
+                            tts.stop(); speaking = false
+                            if (!busy && !listening && (permissionGranted || androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)) {
+                                startListening()
+                            }
+                        }
                     }) { Icon(if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp, if (muted) "Rétablir la voix" else "Couper la voix", tint = Color.White.copy(alpha = 0.75f)) }
                     BasicTextField(
                         value = draft,

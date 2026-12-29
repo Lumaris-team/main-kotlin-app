@@ -83,8 +83,12 @@ fun ToolsScreen(api: ApiClient) {
             containerColor = Color.Transparent,
         ) { padding ->
             Column(Modifier.padding(padding).fillMaxSize()) {
-                PillPicker(listOf("Calculatrice", "Convertisseur"), section, { section = it }, Modifier.padding(horizontal = 16.dp).padding(vertical = 10.dp))
-                if (section == 0) CalculatorPane(api) else ConverterPane(api)
+                PillPicker(listOf("Calculatrice", "Convertisseur", "Traducteur"), section, { section = it }, Modifier.padding(horizontal = 16.dp).padding(vertical = 10.dp))
+                when (section) {
+                    0 -> CalculatorPane(api)
+                    1 -> ConverterPane(api)
+                    else -> TranslatorPane(api)
+                }
             }
         }
     }

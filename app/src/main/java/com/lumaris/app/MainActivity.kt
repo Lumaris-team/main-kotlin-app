@@ -1,6 +1,7 @@
 package com.lumaris.app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -54,6 +55,9 @@ import com.lumaris.app.ui.FilesScreen
 import com.lumaris.app.ui.HomeScreen
 import com.lumaris.app.ui.HubScreen
 import com.lumaris.app.ui.LoginScreen
+import com.lumaris.app.ui.LumaScreen
+import com.lumaris.app.ui.LumaQuizScreen
+import com.lumaris.app.ui.SchoolDataScreen
 import com.lumaris.app.ui.SettingsScreen
 import com.lumaris.app.ui.ShortcutResultScreen
 import com.lumaris.app.ui.shortcutPayloadKeys
@@ -72,8 +76,9 @@ class MainActivity : ComponentActivity() {
         val api = ApiClient(auth)
         val mirror = LocalMirror(applicationContext)
         val startDest = intent?.getStringExtra("dest") ?: intent?.data?.getQueryParameter("dest")
+        val startQuizUrl = quizInviteUrl(intent)
         setContent {
-            LumarisApp(auth, api, mirror, startDest)
+            LumarisApp(auth, api, mirror, startDest, startQuizUrl)
         }
     }
 
@@ -81,11 +86,19 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         // Shortcut deep-links delivered while the app is running.
         pendingDest = intent.getStringExtra("dest")
+        pendingQuizUrl = quizInviteUrl(intent)
     }
 
     companion object {
         @Volatile var pendingDest: String? = null
+        @Volatile var pendingQuizUrl: String? = null
     }
+}
+
+private fun quizInviteUrl(intent: Intent?): String? {
+    val uri = intent?.data ?: return null
+    if (uri.scheme != "https" || uri.host != "lumaris.fr.eu.org" || uri.path != "/lumaquiz") return null
+    return uri.toString()
 }
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
@@ -106,6 +119,9 @@ private fun navigateDest(nav: androidx.navigation.NavHostController, dest: Strin
             "task_new" -> nav.navigate("tasks?new=1")
             "timetable" -> nav.navigate("timetable")
             "ai" -> nav.navigate("ai")
+            "luma" -> nav.navigate("luma?autoStart=true")
+            "lumaquiz" -> nav.navigate("lumaquiz?url=")
+            "school" -> nav.navigate("school")
         }
     }
 }
@@ -115,6 +131,9 @@ private fun routeForSection(title: String): String = when (title) {
     "Tâches" -> "tasks"
     "Planning" -> "timetable"
     "Matières" -> "subjects"
+    "ÉcoleDirecte" -> "school"
+    "Luma" -> "luma"
+    "LumaQuiz" -> "lumaquiz"
     "Intelligence IA" -> "ai"
     "Fichiers" -> "files"
     "Websites" -> "websites"
@@ -123,16 +142,25 @@ private fun routeForSection(title: String): String = when (title) {
 }
 
 @Composable
-fun LumarisApp(auth: AuthManager, api: ApiClient, mirror: LocalMirror, startDest: String?) {
+fun LumarisApp(auth: AuthManager, api: ApiClient, mirror: LocalMirror, startDest: String?, startQuizUrl: String? = null) {
     val session by auth.sessionFlow.collectAsState(initial = null)
     val loggedIn = session != null
     var sessionLoaded by remember { mutableStateOf(false) }
+    var guestQuizOpen by remember(startQuizUrl) { mutableStateOf(startQuizUrl != null) }
     LaunchedEffect(Unit) { sessionLoaded = true }
 
     if (!sessionLoaded) return
 
     if (!loggedIn) {
-        ThemedBackground { LoginScreen(auth) { /* sessionFlow will flip */ } }
+        if (guestQuizOpen) {
+            LumaQuizScreen(startQuizUrl) { guestQuizOpen = false }
+        } else {
+            ThemedBackground {
+                LoginScreen(auth, onLoggedIn = { /* sessionFlow will flip */ }, onJoinQuiz = {
+                    guestQuizOpen = true
+                })
+            }
+        }
         return
     }
 
@@ -175,12 +203,12 @@ fun LumarisApp(auth: AuthManager, api: ApiClient, mirror: LocalMirror, startDest
         LocalAppTheme provides theme,
         LocalDisplayPreferences provides DisplayPreferencesState.current,
     ) {
-        AppShell(auth, api, store, session?.username, startDest)
+        AppShell(auth, api, store, session?.username, startDest, startQuizUrl)
     }
 }
 
 @Composable
-private fun AppShell(auth: AuthManager, api: ApiClient, store: Store, username: String?, startDest: String?) {
+private fun AppShell(auth: AuthManager, api: ApiClient, store: Store, username: String?, startDest: String?, startQuizUrl: String?) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
@@ -190,12 +218,19 @@ private fun AppShell(auth: AuthManager, api: ApiClient, store: Store, username: 
     LaunchedEffect(startDest) {
         startDest?.let { dest -> navigateDest(nav, dest) }
     }
+    LaunchedEffect(startQuizUrl) {
+        if (startQuizUrl != null) nav.navigate("lumaquiz?url=${Uri.encode(startQuizUrl)}")
+    }
     // Deep link arriving while running
     LaunchedEffect(Unit) {
         while (true) {
             MainActivity.pendingDest?.let { dest ->
                 MainActivity.pendingDest = null
                 navigateDest(nav, dest)
+            }
+            MainActivity.pendingQuizUrl?.let { url ->
+                MainActivity.pendingQuizUrl = null
+                nav.navigate("lumaquiz?url=${Uri.encode(url)}")
             }
             kotlinx.coroutines.delay(500)
         }
@@ -288,6 +323,19 @@ private fun AppShell(auth: AuthManager, api: ApiClient, store: Store, username: 
                 composable("websites") { WebsitesScreen(api) }
                 composable("tools") { ToolsScreen(api) }
                 composable("settings") { SettingsScreen(store, api) }
+                composable(
+                    "luma?autoStart={autoStart}",
+                    arguments = listOf(navArgument("autoStart") { type = NavType.BoolType; defaultValue = false }),
+                ) { entry -> LumaScreen(api, entry.arguments?.getBoolean("autoStart") == true) }
+                composable("school") { SchoolDataScreen(api) }
+                composable(
+                    "lumaquiz?url={url}",
+                    arguments = listOf(navArgument("url") { type = NavType.StringType; defaultValue = "" }),
+                ) { entry ->
+                    LumaQuizScreen(entry.arguments?.getString("url")?.takeIf { it.isNotBlank() }) {
+                        if (!nav.popBackStack()) nav.navigate("hub")
+                    }
+                }
             }
         }
     }

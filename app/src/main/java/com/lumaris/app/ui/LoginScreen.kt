@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,7 +43,7 @@ import kotlinx.coroutines.launch
 /// Login — mirrors LoginView.swift (worker never responds on failure →
 /// timeout/HTTP error = bad credentials).
 @Composable
-fun LoginScreen(auth: AuthManager, onLoggedIn: () -> Unit) {
+fun LoginScreen(auth: AuthManager, onLoggedIn: () -> Unit, onJoinQuiz: () -> Unit = {}) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -129,6 +130,11 @@ fun LoginScreen(auth: AuthManager, onLoggedIn: () -> Unit) {
             } else {
                 Text("Se connecter", fontWeight = FontWeight.Bold)
             }
+        }
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = onJoinQuiz, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.SportsEsports, null, tint = Color.White, modifier = Modifier.padding(end = 8.dp))
+            Text("Rejoindre un LumaQuiz sans compte", color = Color.White, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(12.dp))
         TextButton(

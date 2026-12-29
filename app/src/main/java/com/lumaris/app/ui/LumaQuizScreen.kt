@@ -1,6 +1,7 @@
 package com.lumaris.app.ui
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -20,6 +21,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -29,17 +33,20 @@ import com.lumaris.app.core.Config
 /// Public LumaQuiz entry. The player page is hosted on Lumaris and works
 /// before login so guests can join a creator's quiz with only its invite code.
 @OptIn(ExperimentalMaterial3Api::class)
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun LumaQuizScreen(startUrl: String? = null, onClose: () -> Unit = {}) {
     val context = LocalContext.current
     val webView = remember(context) { WebView(context) }
+    var canGoBack by remember { mutableStateOf(false) }
     val initialUrl = remember(startUrl) {
-        val candidate = startUrl?.takeIf { it.startsWith(Config.siteBase + "/lumaquiz") }
+        val candidate = startUrl?.takeIf {
+            runCatching { Uri.parse(it).let { uri -> uri.scheme == "https" && uri.host == "lumaris.fr.eu.org" && uri.path == "/lumaquiz" } }.getOrDefault(false)
+        }
         candidate ?: "${Config.siteBase}/lumaquiz"
     }
-    BackHandler(enabled = webView.canGoBack()) { webView.goBack() }
+    BackHandler(enabled = canGoBack) { webView.goBack() }
 
-    @SuppressLint("SetJavaScriptEnabled")
     DisposableEffect(webView, initialUrl) {
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
@@ -47,9 +54,11 @@ fun LumaQuizScreen(startUrl: String? = null, onClose: () -> Unit = {}) {
         webView.settings.allowContentAccess = false
         webView.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) { canGoBack = view.canGoBack() }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val host = request.url.host.orEmpty().lowercase()
-                return host != "lumaris.fr.eu.org" && !host.endsWith(".workers.dev")
+                val allowedQuizWorker = host.startsWith("lumaquiz-client-worker.") && host.endsWith("-cloudflare-account.workers.dev")
+                return host != "lumaris.fr.eu.org" && !allowedQuizWorker
             }
         }
         webView.loadUrl(initialUrl)

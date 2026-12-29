@@ -21,8 +21,11 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sparkles
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Web
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +53,9 @@ val hubSections = listOf(
     Section("Tâches", Icons.Default.Checklist),
     Section("Planning", Icons.Default.CalendarMonth),
     Section("Matières", Icons.Default.Book),
+    Section("ÉcoleDirecte", Icons.Default.School),
+    Section("Luma", Icons.Default.GraphicEq),
+    Section("LumaQuiz", Icons.Default.SportsEsports),
     Section("Intelligence IA", Icons.Default.Sparkles),
     Section("Fichiers", Icons.Default.Folder),
     Section("Websites", Icons.Default.Web),

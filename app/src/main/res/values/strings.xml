@@ -6,6 +6,8 @@
     <string name="shortcut_task_new">Nouvelle tâche</string>
     <string name="shortcut_timetable">Planning</string>
     <string name="shortcut_ai">Intelligence IA</string>
+    <string name="shortcut_luma">Parler à Luma</string>
+    <string name="shortcut_lumaquiz">Rejoindre un LumaQuiz</string>
     <string name="shortcut_new_grades">Nouvelles notes</string>
     <string name="shortcut_all_grades">Toutes les notes</string>
     <string name="shortcut_averages">Moyennes</string>

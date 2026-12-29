@@ -21,6 +21,9 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sparkles
 import androidx.compose.material.icons.filled.Web
@@ -124,6 +127,9 @@ fun HomeScreen(store: Store, auth: AuthManager, username: String?, onOpen: (Stri
                     LinkRow("Tâches", Icons.Default.Checklist) { onOpen("Tâches") }
                     LinkRow("Planning", Icons.Default.CalendarMonth) { onOpen("Planning") }
                     LinkRow("Matières", Icons.Default.Book) { onOpen("Matières") }
+                    LinkRow("ÉcoleDirecte", Icons.Default.School) { onOpen("ÉcoleDirecte") }
+                    LinkRow("Luma", Icons.Default.GraphicEq) { onOpen("Luma") }
+                    LinkRow("LumaQuiz", Icons.Default.SportsEsports) { onOpen("LumaQuiz") }
                     LinkRow("Intelligence IA", Icons.Default.Sparkles) { onOpen("Intelligence IA") }
                     LinkRow("Fichiers", Icons.Default.Folder) { onOpen("Fichiers") }
                     LinkRow("Websites", Icons.Default.Web) { onOpen("Websites") }

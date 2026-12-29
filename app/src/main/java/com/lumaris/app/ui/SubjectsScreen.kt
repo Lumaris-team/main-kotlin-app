@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
@@ -192,6 +193,7 @@ fun SubjectDetailScreen(
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var createQuiz by remember { mutableStateOf(false) }
     val chapters = store.chaptersOf(subject.int("subject_id"))
 
     ThemedBackground {
@@ -266,6 +268,11 @@ fun SubjectDetailScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("Ajouter un chapitre")
                         }
+                        OutlinedButton(onClick = { createQuiz = true }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.SportsEsports, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Créer un LumaQuiz")
+                        }
                     }
                 }
             }
@@ -274,6 +281,9 @@ fun SubjectDetailScreen(
 
     if (editing) {
         SubjectEditorScreen(store = store, subject = subject, onDone = { editing = false })
+    }
+    if (createQuiz) {
+        LumaQuizCreateDialog(store.api, subject, chapters, onClose = { createQuiz = false })
     }
     if (confirmDelete) {
         AlertDialog(
@@ -312,10 +322,14 @@ fun flashcardsOf(chapter: Row): List<Row> {
 
 @Composable
 fun ChapterDetailScreen(store: Store, chapter: Row, onClose: () -> Unit) {
+    val state by store.state.collectAsState()
     val theme = LocalAppTheme.current
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var createQuiz by remember { mutableStateOf(false) }
+    val subject = state.subjects.firstOrNull { it.int("subject_id") == chapter.int("subject_id") }
+    val subjectChapters = store.chaptersOf(chapter.int("subject_id"))
     var revealed by remember { mutableStateOf(setOf<Int>()) }
     val fcCards = remember(chapter) { flashcardsOf(chapter) }
 
@@ -356,6 +370,14 @@ fun ChapterDetailScreen(store: Store, chapter: Row, onClose: () -> Unit) {
                         if (chapter.bool("awaiting_evaluation")) {
                             Text("Évaluation attendue", fontSize = 11.sp, color = Color(0xFFFFA726))
                         }
+                    }
+                }
+
+                if (subject != null) {
+                    OutlinedButton(onClick = { createQuiz = true }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.SportsEsports, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Créer un LumaQuiz sur ce chapitre")
                     }
                 }
 
@@ -424,6 +446,9 @@ fun ChapterDetailScreen(store: Store, chapter: Row, onClose: () -> Unit) {
 
     if (editing) {
         ChapterEditorScreen(store = store, chapter = chapter, onDone = { editing = false })
+    }
+    if (createQuiz && subject != null) {
+        LumaQuizCreateDialog(store.api, subject, subjectChapters, chapter, onClose = { createQuiz = false })
     }
     if (confirmDelete) {
         AlertDialog(
