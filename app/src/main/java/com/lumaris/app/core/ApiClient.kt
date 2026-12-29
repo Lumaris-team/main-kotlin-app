@@ -115,11 +115,13 @@ class ApiClient(private val auth: AuthManager) {
         return (resp["marks"] as? JsonArray)?.objects() ?: emptyList()
     }
 
-    suspend fun lumaTurn(text: String, writePolicy: String = "confirm_written", initiative: String = "balanced"): JsonObject =
+    suspend fun lumaTurn(text: String, writePolicy: String = "confirm_written", initiative: String = "balanced", conversationId: String? = null, conversationName: String? = "Luma"): JsonObject =
         (call("api/luma/turn", body = buildJsonObject {
             put("text", text)
             put("write_policy", writePolicy)
             put("initiative", initiative)
+            conversationId?.let { put("conversation_id", it) }
+            conversationName?.let { put("conversation_name", it) }
         }) as? JsonObject)
             ?: JsonObject(emptyMap())
 
@@ -128,13 +130,23 @@ class ApiClient(private val auth: AuthManager) {
         return (resp["messages"] as? JsonArray)?.objects() ?: emptyList()
     }
 
+    suspend fun lumaConversations(): List<Row> {
+        val resp = call("api/luma/conversations", method = "GET") as? JsonObject ?: return emptyList()
+        return (resp["conversations"] as? JsonArray)?.objects() ?: emptyList()
+    }
+
+    suspend fun lumaConversation(id: String): List<Row> {
+        val resp = call("api/luma/conversations/${java.net.URLEncoder.encode(id, "UTF-8")}", method = "GET") as? JsonObject ?: return emptyList()
+        return (resp["messages"] as? JsonArray)?.objects() ?: emptyList()
+    }
+
     suspend fun lumaConfirm(id: String, confirm: Boolean): JsonObject =
         (call("api/luma/confirm", body = buildJsonObject {
             put("id", id); put("confirm", confirm)
         }) as? JsonObject) ?: JsonObject(emptyMap())
 
-    suspend fun lumaReset() {
-        call("api/luma/reset", body = JsonObject(emptyMap()))
+    suspend fun lumaReset(conversationId: String? = null) {
+        call("api/luma/reset", body = buildJsonObject { conversationId?.let { put("conversation_id", it) } })
     }
 
     /// POST /api/learning/<action> — chapters, flashcards, learn sessions.

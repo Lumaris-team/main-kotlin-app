@@ -2,6 +2,7 @@ package com.lumaris.app.ui
 
 import android.Manifest
 import android.content.Intent
+import android.media.AudioAttributes
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mic
@@ -104,8 +106,8 @@ private val lumaPalettes = listOf(
 
 private data class LumaLine(val id: String, val role: String, val text: String)
 
-/// Assistant vocal à conversation unique. Les commandes et garde-fous restent
-/// sur les routes Luma déjà partagées avec le site et l'app Swift.
+/// Assistant vocal. Les commandes, conversations Gateway et garde-fous restent
+/// sur les routes Luma déjà partagées avec le site et les autres apps.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
@@ -138,19 +140,35 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
     var writePolicy by remember { mutableStateOf("confirm_written") }
     var initiative by remember { mutableStateOf("balanced") }
     var showPolicy by remember { mutableStateOf(false) }
+    var showConversations by remember { mutableStateOf(false) }
+    var conversationId by remember { mutableStateOf<String?>(null) }
+    var conversationName by remember { mutableStateOf("Luma") }
+    var conversations by remember { mutableStateOf(emptyList<JsonObject>()) }
     var confirmationListening by remember { mutableStateOf(false) }
     var silenceJob by remember { mutableStateOf<Job?>(null) }
     var restartListening by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var ttsReady by remember { mutableStateOf(false) }
     val palette = lumaPalettes.firstOrNull { it.id == paletteId } ?: lumaPalettes.first()
 
     val tts = remember(context) {
-        TextToSpeech(context) {}.also { engine ->
-            engine.language = Locale.forLanguageTag("fr-FR")
-            engine.setSpeechRate(0.94f)
-            engine.voices?.firstOrNull { voice ->
-                voice.locale.language == "fr" && voice.name.contains("female", true)
-            }?.let(engine::setVoice)
+        lateinit var engine: TextToSpeech
+        engine = TextToSpeech(context) { statusCode ->
+            if (statusCode == TextToSpeech.SUCCESS) {
+                engine.language = Locale.forLanguageTag("fr-FR")
+                engine.setSpeechRate(0.94f)
+                // Route speech as assistant audio while leaving the device
+                // stream volume entirely under the user's Android controls.
+                engine.setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build())
+                engine.voices?.firstOrNull { voice ->
+                    voice.locale.language == "fr" && voice.name.contains("female", true)
+                }?.let(engine::setVoice)
+                ttsReady = true
+            }
         }
+        engine
     }
 
     suspend fun confirmDirect() {
@@ -173,7 +191,9 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
             tts.speak("Je réfléchis.", TextToSpeech.QUEUE_FLUSH, null, "luma-thinking")
         }
         try {
-            val result = api.lumaTurn(text, writePolicy, initiative)
+            val result = api.lumaTurn(text, writePolicy, initiative, conversationId, conversationName)
+            result.str("conversation_id").takeIf { it.isNotBlank() }?.let { conversationId = it }
+            result.str("conversation_name").takeIf { it.isNotBlank() }?.let { conversationName = it }
             if (listenOnly) return
             val events = result["events"] as? kotlinx.serialization.json.JsonArray
             events?.forEach { node ->
@@ -353,12 +373,27 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
     }
 
     LaunchedEffect(Unit) {
-        runCatching { api.lumaHistory() }.onSuccess { history ->
-            lines = history.mapNotNull { row ->
-                val role = row.str("role")
-                val text = row.str("text")
-                if (row["show"]?.toString() == "false" || role.isBlank() || text.isBlank()) null
-                else LumaLine(row.str("id").ifBlank { "${role}-${text.hashCode()}" }, role, text)
+        runCatching { api.lumaConversations().take(10) }.onSuccess { recent ->
+            conversations = recent
+            val latest = recent.firstOrNull()
+            val stamp = latest?.str("lastMessageAt")?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+            val ageHours = stamp?.let { java.time.Duration.between(it, java.time.Instant.now()).toSeconds() / 3600.0 }
+            if (latest != null && ageHours != null && ageHours >= 0 && ageHours <= 5) {
+                val id = latest.str("id")
+                runCatching { api.lumaConversation(id) }.onSuccess { history ->
+                    conversationId = id
+                    lines = history.mapNotNull { row ->
+                        val role = row.str("role"); val text = row.str("text")
+                        if (row["show"]?.toString() == "false" || role.isBlank() || text.isBlank()) null
+                        else LumaLine("${role}-${text.hashCode()}-${System.nanoTime()}", role, text)
+                    }
+                }
+            } else if (recent.isEmpty()) runCatching { api.lumaHistory() }.onSuccess { history ->
+                lines = history.mapNotNull { row ->
+                    val role = row.str("role"); val text = row.str("text")
+                    if (row["show"]?.toString() == "false" || role.isBlank() || text.isBlank()) null
+                    else LumaLine(row.str("id").ifBlank { "${role}-${text.hashCode()}" }, role, text)
+                }
             }
             val lastReply = lines.lastOrNull { it.role == "assistant" }
             if (!listening && lastReply != null) {
@@ -422,6 +457,21 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
                     actions = {
                         IconButton(onClick = { showPalette = true }) { Icon(Icons.Default.Palette, "Apparence", tint = Color.White) }
                         IconButton(onClick = { showPolicy = true }) { Icon(Icons.Default.Edit, "Autorisations d’écriture", tint = Color.White) }
+                        IconButton(onClick = { scope.launch { conversations = runCatching { api.lumaConversations().take(10) }.getOrDefault(emptyList()); showConversations = true } }) { Icon(Icons.Default.History, "Discussions précédentes", tint = Color.White) }
+                        IconButton(onClick = {
+                            val last = lines.lastOrNull { it.role == "assistant" }
+                            if (last != null) { liveReply = last.text; liveReplyId = last.id; liveReplyVisible = true; if (!muted) tts.speak(last.text, TextToSpeech.QUEUE_FLUSH, null, "luma-last") }
+                            else scope.launch {
+                                conversations = runCatching { api.lumaConversations().take(10) }.getOrDefault(emptyList())
+                                val id = conversations.firstOrNull()?.str("id")
+                                if (id.isNullOrBlank()) error = "Aucun message de Luma n’est encore disponible."
+                                else runCatching { api.lumaConversation(id) }.onSuccess { rows ->
+                                    val reply = rows.lastOrNull { it.str("role") == "assistant" }?.str("text")
+                                    if (reply.isNullOrBlank()) error = "Aucun message de Luma n’est encore disponible."
+                                    else { liveReply = reply; liveReplyVisible = true; if (!muted) tts.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "luma-last") }
+                                }.onFailure { error = it.message }
+                            }
+                        }) { Icon(Icons.Default.VolumeUp, "Lire le dernier message", tint = Color.White) }
                         IconButton(onClick = { showReset = true }) { Icon(Icons.Default.DeleteOutline, "Effacer la conversation", tint = Color.White) }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
@@ -598,7 +648,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
             text = { Text("Les messages enregistrés dans ton compte et leur mémoire sémantique seront supprimés.") },
             confirmButton = {
                 TextButton(onClick = { scope.launch {
-                    try { api.lumaReset(); lines = emptyList(); pending = null; error = null }
+                    try { api.lumaReset(conversationId); conversationId = null; conversationName = "Luma"; lines = emptyList(); pending = null; error = null }
                     catch (e: Exception) { error = e.message }
                     showReset = false
                 } }) { Text("Effacer") }
@@ -634,6 +684,40 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
                 }
             },
             confirmButton = { TextButton(onClick = { showPolicy = false }) { Text("Terminé") } },
+        )
+    }
+
+    if (showConversations) {
+        AlertDialog(
+            onDismissRequest = { showConversations = false },
+            title = { Text("Discussions Luma") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { conversationId = null; conversationName = "Luma"; lines = emptyList(); showConversations = false }) { Text("＋ Nouvelle discussion") }
+                    conversations.take(10).forEach { item ->
+                        TextButton(onClick = {
+                            val id = item.str("id")
+                            scope.launch {
+                                runCatching { api.lumaConversation(id) }.onSuccess { rows ->
+                                    conversationId = id
+                                    lines = rows.mapNotNull { row ->
+                                        val role = row.str("role"); val text = row.str("text")
+                                        if (row["show"]?.toString() == "false" || role.isBlank() || text.isBlank()) null else LumaLine("${role}-${text.hashCode()}-${System.nanoTime()}", role, text)
+                                    }
+                                    showConversations = false
+                                }.onFailure { error = it.message }
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+                                Text(item.str("name").ifBlank { "Luma" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(item.str("lastMessageAt"), fontSize = 11.sp, color = Color.Gray)
+                            }
+                        }
+                    }
+                    if (conversations.isEmpty()) Text("Aucune discussion enregistrée.", color = Color.Gray)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showConversations = false }) { Text("Fermer") } },
         )
     }
 }
