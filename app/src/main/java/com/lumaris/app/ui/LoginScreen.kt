@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumaris.app.core.AuthManager
@@ -46,6 +48,7 @@ fun LoginScreen(auth: AuthManager, onLoggedIn: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
 
     Column(
         modifier = Modifier
@@ -127,6 +130,21 @@ fun LoginScreen(auth: AuthManager, onLoggedIn: () -> Unit) {
                 Text("Se connecter", fontWeight = FontWeight.Bold)
             }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(12.dp))
+        TextButton(
+            onClick = { runCatching { uriHandler.openUri("https://lumaris.fr.eu.org/pro") } },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Lumaris Pro · 99 € / an", fontWeight = FontWeight.Bold, color = Color.White)
+                Text(
+                    "Luma, IA des chapitres, synthèse et ÉcoleDirecte · 14 jours offerts",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.78f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Text("Renouvellement manuel · Découvrir ↗", style = MaterialTheme.typography.labelSmall, color = Color(0xFF00D4FF))
+            }
+        }
     }
 }
