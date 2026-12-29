@@ -265,11 +265,13 @@ class ApiClient(private val auth: AuthManager) {
     data class AiReply(val text: String, val conversationId: String?)
 
     /// POST /api/ai/chat — {prompt, model, category, conversationId, ...}
-    suspend fun aiChat(prompt: String, model: String?, category: String, conversationId: String?): AiReply {
+    suspend fun aiChat(prompt: String, model: String?, category: String, conversationId: String?, preferences: JsonObject? = null, conversationName: String? = null): AiReply {
         val body = buildJsonObject {
             put("prompt", prompt); put("category", category)
             if (!model.isNullOrEmpty()) put("model", model)
             if (conversationId != null) put("conversationId", conversationId)
+            if (preferences != null) put("preferences", preferences)
+            if (!conversationName.isNullOrBlank()) put("conversationName", conversationName)
         }
         val resp = call("api/ai/chat", body = body) as? JsonObject ?: JsonObject(emptyMap())
         val result = (resp["result"] as? JsonObject) ?: resp
@@ -277,6 +279,9 @@ class ApiClient(private val auth: AuthManager) {
         val convId = resp.optStr("conversationId") ?: result.optStr("conversationId")
         return AiReply(text, convId)
     }
+
+    suspend fun aiUsage(): JsonObject =
+        (call("api/ai/limits", method = "GET") as? JsonObject) ?: JsonObject(emptyMap())
 
     /// GET /api/ai/conversations — chat history list (paginated).
     /// Returns (conversations, hasMore) — offset compte les pages depuis

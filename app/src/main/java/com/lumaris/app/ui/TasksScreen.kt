@@ -119,10 +119,18 @@ fun TasksScreen(store: Store, api: ApiClient, initialFilter: Int = 1, startNewTa
     val groupOptions = listOf(
         "due" to "Échéance", "subject" to "Matière", "priority" to "Priorité",
         "label" to "Étiquette", "type" to "Type", "path" to "Dossier", "none" to "Aucun",
-    )
+    ).filter { (key, _) ->
+        val field = mapOf("due" to "remind_date", "subject" to "subject_id", "priority" to "priority_id", "label" to "labels_id", "type" to "type_id", "path" to "path")[key]
+        field == null || state.taskFieldVisibility[field] != false
+    }
     val sortOptions = listOf(
         "date" to "Date", "priority" to "Priorité", "title" to "Titre", "recent" to "Récent",
-    )
+    ).filter { (key, _) ->
+        (key != "date" || state.taskFieldVisibility["remind_date"] != false) &&
+            (key != "priority" || state.taskFieldVisibility["priority_id"] != false)
+    }
+    if (groupOptions.none { it.first == groupBy }) groupBy = "none"
+    if (sortOptions.none { it.first == sortBy }) sortBy = "title"
     val sortDefaultDir = mapOf("date" to 1, "priority" to -1, "title" to 1, "recent" to -1)
 
     fun persistPrefs() {
@@ -148,7 +156,7 @@ fun TasksScreen(store: Store, api: ApiClient, initialFilter: Int = 1, startNewTa
         if (query.isEmpty()) return true
         val q = query.lowercase()
         return e.second.str("title").lowercase().contains(q) ||
-               e.second.str("text_body").lowercase().contains(q)
+               (state.taskFieldVisibility["text_body"] != false && e.second.str("text_body").lowercase().contains(q))
     }
 
     fun isToday(e: TaskEntry): Boolean {
@@ -525,6 +533,7 @@ private fun TaskRow(
     isTrash: Boolean,
 ) {
     val theme = LocalAppTheme.current
+    val fieldVisibility = store.state.collectAsState().value.taskFieldVisibility
     val row = entry.second
     val done = row.isDone(entry.first)
     val d = row.dueDate(entry.first)
@@ -553,14 +562,14 @@ private fun TaskRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (d != null) {
+                    if (fieldVisibility["remind_date"] != false && d != null) {
                         Text(
                             fmtDate(d),
                             fontSize = 12.sp,
                             color = if (dueBucket == "overdue") Color(0xFFEF5350) else Color.White.copy(alpha = 0.6f),
                         )
                     }
-                    if (row.int("chapter_id") > 0) {
+                    if (fieldVisibility["chapter_id"] != false && row.int("chapter_id") > 0) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -570,11 +579,11 @@ private fun TaskRow(
                             Text(store.chapterName(row.int("chapter_id")), fontSize = 10.sp, color = theme.accent, maxLines = 1)
                         }
                     }
-                    if (row.str("frequency").isNotEmpty()) {
+                    if (fieldVisibility["frequency"] != false && row.str("frequency").isNotEmpty()) {
                         Icon(Icons.Default.EventRepeat, null, tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(12.dp))
                     }
                     val dur = fmtDuration(row.int("duration"))
-                    if (dur.isNotEmpty()) {
+                    if (fieldVisibility["duration"] != false && dur.isNotEmpty()) {
                         Text(dur, fontSize = 11.sp, color = theme.accent, fontWeight = FontWeight.Medium)
                     }
                 }

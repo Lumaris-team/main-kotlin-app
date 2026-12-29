@@ -40,6 +40,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +75,7 @@ import kotlinx.serialization.json.contentOrNull
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(store: Store, api: ApiClient) {
+    val storeState by store.state.collectAsState()
     val theme = LocalAppTheme.current
     val scope = rememberCoroutineScope()
 
@@ -134,6 +136,8 @@ fun SettingsScreen(store: Store, api: ApiClient) {
                 ?.let { (it as? JsonObject)?.get("value")?.jsonPrimitive?.booleanOrNull } ?: false
             val entry = prefs["app.settings.display"] as? JsonObject
             val value = entry?.get("value") as? JsonObject
+            val taskFields = (prefs[Store.taskFieldsSetting] as? JsonObject)?.get("value") as? JsonObject
+            taskFields?.let { store.applyTaskFieldVisibility(it) }
             if (value != null) {
                 compactDensity = value["density"]?.jsonPrimitive?.contentOrNull == "compact"
                 reduceMotion = value["reduceMotion"]?.jsonPrimitive?.booleanOrNull == true
@@ -230,7 +234,7 @@ fun SettingsScreen(store: Store, api: ApiClient) {
                     val subparts = when (settingsSection) {
                         "appearance" -> listOf("background" to "Arrière-plan", "typography" to "Typographie")
                         "experience" -> listOf("interface" to "Interface et accessibilité", "luma" to "Luma")
-                        else -> listOf("notes" to "Notes", "homework" to "Devoirs")
+                        else -> listOf("notes" to "Notes", "homework" to "Devoirs", "task-fields" to "Champs des tâches")
                     }
                     Box {
                         TextButton(onClick = { subpartMenuOpen = true }) {
@@ -455,6 +459,30 @@ fun SettingsScreen(store: Store, api: ApiClient) {
                                     Text("Regrouper par défaut", color = Color.White.copy(alpha = .86f), fontSize = 13.sp)
                                     SegmentedPicker(listOf("Jour" to "day", "Matière" to "subject", "Type" to "type"), homeworkGrouping) { homeworkGrouping = it }
                                     displayPreferencesError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp) }
+                                }
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().onGloballyPositioned {
+                            sectionOffsets["task-fields"] = it.positionInParent().y.toInt() + settingsScroll.value
+                        }) {
+                            GlassCard {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Champs des tâches", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
+                                    Text("Les champs masqués ne sont plus affichés ni modifiables. Leurs données restent enregistrées et reviennent si vous les réactivez.", color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp)
+                                    Store.taskFieldOptions.forEach { (key, label) ->
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(label, color = Color.White.copy(alpha = 0.88f), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                            Switch(
+                                                checked = storeState.taskFieldVisibility[key] != false,
+                                                onCheckedChange = { visible ->
+                                                    scope.launch {
+                                                        runCatching { store.setTaskFieldVisibility(key, visible) }
+                                                            .onFailure { displayPreferencesError = "Champ non synchronisé" }
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

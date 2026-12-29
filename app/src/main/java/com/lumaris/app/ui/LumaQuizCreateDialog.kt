@@ -92,6 +92,7 @@ fun LumaQuizCreateDialog(
     var difficulty by remember { mutableStateOf("3") }
     var time by remember { mutableStateOf("20") }
     var formats by remember { mutableStateOf(setOf("choice", "multi", "truefalse", "written")) }
+    var knowledgeReportEnabled by remember { mutableStateOf(false) }
     var commentsEnabled by remember { mutableStateOf(true) }
     var commentsPlayers by remember { mutableStateOf(true) }
     var commentsHost by remember { mutableStateOf(false) }
@@ -121,8 +122,8 @@ fun LumaQuizCreateDialog(
             ?: providers.firstOrNull()?.str("provider_id") ?: "gemini"
         workerBase = api.lumaQuizWorkerBase()
     }
-    LaunchedEffect(provider, formats.contains("written")) {
-        if ("written" !in formats) return@LaunchedEffect
+    LaunchedEffect(provider, ("written" in formats) || knowledgeReportEnabled) {
+        if ("written" !in formats && !knowledgeReportEnabled) return@LaunchedEffect
         loadingModels = true
         models = runCatching { api.aiModels(provider) }.getOrDefault(emptyList())
         model = models.firstOrNull()?.let { it.str("nativeId").ifBlank { it.str("id") } }.orEmpty()
@@ -209,10 +210,16 @@ fun LumaQuizCreateDialog(
                                 }
                             }
                         }
-                        if ("written" in formats) {
+                        GlassCard(contentPadding = 12) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ToggleLine("Bilan individuel de fin", knowledgeReportEnabled) { knowledgeReportEnabled = it }
+                                Text("L’IA repère les notions à revoir pour chaque joueur. Dans l’écran de contrôle, tu pourras choisir qui reçoit son bilan.", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
+                            }
+                        }
+                        if ("written" in formats || knowledgeReportEnabled) {
                             GlassCard(contentPadding = 12) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Correcteur IA", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    Text(if ("written" in formats) "IA de correction et de bilan" else "IA du bilan individuel", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                     Box {
                                         PickerButton(providers.firstOrNull { it.str("provider_id") == provider }?.str("name").orEmpty().ifBlank { provider }) { providerMenu = true }
                                         DropdownMenu(expanded = providerMenu, onDismissRequest = { providerMenu = false }) {
@@ -242,7 +249,7 @@ fun LumaQuizCreateDialog(
                     }
 
                     Button(
-                        enabled = !busy && formats.isNotEmpty() && ("written" !in formats || model.isNotBlank()),
+                        enabled = !busy && formats.isNotEmpty() && (("written" !in formats && !knowledgeReportEnabled) || model.isNotBlank()),
                         onClick = {
                             if (formats.isEmpty()) { error = "Choisis au moins un type de question."; return@Button }
                             busy = true; error = null
@@ -253,6 +260,7 @@ fun LumaQuizCreateDialog(
                                         put("difficulty", difficulty.toIntOrNull()?.coerceIn(1, 5) ?: 3)
                                         put("time_per_question", time.toIntOrNull()?.coerceIn(5, 120) ?: 20)
                                         put("formats", JsonArray(formats.map { JsonPrimitive(it) }))
+                                        put("knowledge_report", buildJsonObject { put("enabled", knowledgeReportEnabled) })
                                         put("commentary", buildJsonObject {
                                             put("enabled", commentsEnabled)
                                             put("style", commentStyle)
@@ -264,7 +272,7 @@ fun LumaQuizCreateDialog(
                                         } else {
                                             put("scope", "subject"); put("subject_id", subject.int("subject_id"))
                                         }
-                                        if ("written" in formats) { put("grader_provider", provider); put("grader_model", model) }
+                                        if ("written" in formats || knowledgeReportEnabled) { put("grader_provider", provider); put("grader_model", model) }
                                     }
                                     val created = api.quizCreate(payload)
                                     if (created.str("code").isBlank()) throw IllegalStateException(created.str("error").ifBlank { "Le worker n’a pas renvoyé le code du quiz." })

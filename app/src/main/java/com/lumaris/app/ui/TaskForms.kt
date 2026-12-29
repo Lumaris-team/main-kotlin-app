@@ -89,6 +89,7 @@ fun TaskDetailScreen(
     onClose: () -> Unit,
 ) {
     val state by store.state.collectAsState()
+    val fieldVisibility = state.taskFieldVisibility
     val theme = LocalAppTheme.current
     val scope = rememberCoroutineScope()
     val (table, row) = entry
@@ -147,29 +148,35 @@ fun TaskDetailScreen(
                     }
                 }
 
-                GlassCard {
+                val showSchedule = fieldVisibility["remind_date"] != false ||
+                    fieldVisibility["frequency"] != false || fieldVisibility["duration"] != false
+                if (showSchedule) GlassCard {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Échéance", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
-                        DetailRow("Date", fmtDateTime(row.dueDate(table)))
-                        if (row.str("frequency").isNotEmpty()) DetailRow("Fréquence", freqLabel(row.str("frequency")))
+                        if (fieldVisibility["remind_date"] != false) DetailRow("Date", fmtDateTime(row.dueDate(table)))
+                        if (fieldVisibility["frequency"] != false && row.str("frequency").isNotEmpty()) DetailRow("Fréquence", freqLabel(row.str("frequency")))
                         val dur = fmtDuration(row.int("duration"))
-                        if (dur.isNotEmpty()) DetailRow("Durée estimée", dur)
+                        if (fieldVisibility["duration"] != false && dur.isNotEmpty()) DetailRow("Durée estimée", dur)
                     }
                 }
 
-                GlassCard {
+                val showLinks = fieldVisibility["subject_id"] != false ||
+                    fieldVisibility["chapter_id"] != false || fieldVisibility["linked_action"] != false
+                if (showLinks) GlassCard {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Liens", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
-                        if (row.int("subject_id") > 0) DetailRow("Matière", store.subjectName(row.int("subject_id")))
-                        if (row.int("chapter_id") > 0) DetailRow("Chapitre", store.chapterName(row.int("chapter_id")))
-                        if (row.str("linked_action").isNotEmpty()) DetailRow("Action", row.str("linked_action"))
-                        if (row.int("subject_id") == 0 && row.int("chapter_id") == 0 && row.str("linked_action").isEmpty()) {
+                        if (fieldVisibility["subject_id"] != false && row.int("subject_id") > 0) DetailRow("Matière", store.subjectName(row.int("subject_id")))
+                        if (fieldVisibility["chapter_id"] != false && row.int("chapter_id") > 0) DetailRow("Chapitre", store.chapterName(row.int("chapter_id")))
+                        if (fieldVisibility["linked_action"] != false && row.str("linked_action").isNotEmpty()) DetailRow("Action", row.str("linked_action"))
+                        if ((fieldVisibility["subject_id"] != false && row.int("subject_id") == 0) &&
+                            (fieldVisibility["chapter_id"] != false && row.int("chapter_id") == 0) &&
+                            (fieldVisibility["linked_action"] != false && row.str("linked_action").isEmpty())) {
                             Text("—", color = Color.White.copy(alpha = 0.5f))
                         }
                     }
                 }
 
-                if (row.str("text_body").isNotEmpty()) {
+                if (fieldVisibility["text_body"] != false && row.str("text_body").isNotEmpty()) {
                     GlassCard {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Détails", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
@@ -177,7 +184,7 @@ fun TaskDetailScreen(
                         }
                     }
                 }
-                if (row.str("comments").isNotEmpty()) {
+                if (fieldVisibility["comments"] != false && row.str("comments").isNotEmpty()) {
                     GlassCard {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Commentaires", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
@@ -313,7 +320,14 @@ fun TaskEditorScreen(
                 put("remind_date", "")
             }
         }
-        return f
+        // Hidden fields are omitted from the patch so saving another field
+        // cannot overwrite data that this screen deliberately does not edit.
+        val hiddenKeys = Store.taskFieldOptions.mapNotNull { (preferenceKey, _) ->
+            if (state.taskFieldVisibility[preferenceKey] == false) {
+                if (preferenceKey == "reminder") "remind" else preferenceKey
+            } else null
+        }.toSet()
+        return JsonObject(f.filterKeys { it !in hiddenKeys })
     }
 
     fun save() {
@@ -362,25 +376,25 @@ fun TaskEditorScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Tâche", fontWeight = FontWeight.Bold, color = LocalAppTheme.current.accent, fontSize = 13.sp)
                         OutlinedTextField(title, { title = it }, label = { Text("Titre") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(bodyText, { bodyText = it }, label = { Text("Détails") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
+                        if (state.taskFieldVisibility["text_body"] != false) OutlinedTextField(bodyText, { bodyText = it }, label = { Text("Détails") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
                         if (!table.contains("repeat")) SwitchRow("Terminée", isDone) { isDone = it }
-                        SwitchRow("Devoir", isHomework) { isHomework = it }
-                        SwitchRow("Notifications push", pushTasks) { pushTasks = it }
+                        if (state.taskFieldVisibility["is_homework"] != false) SwitchRow("Devoir", isHomework) { isHomework = it }
+                        if (state.taskFieldVisibility["push_tasks"] != false) SwitchRow("Notifications push", pushTasks) { pushTasks = it }
                     }
                 }
 
                 GlassCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Planification", fontWeight = FontWeight.Bold, color = LocalAppTheme.current.accent, fontSize = 13.sp)
-                        SwitchRow("Date d'échéance", hasDate) { hasDate = it }
-                        if (hasDate) {
+                        if (state.taskFieldVisibility["remind_date"] != false) SwitchRow("Date d'échéance", hasDate) { hasDate = it }
+                        if (state.taskFieldVisibility["remind_date"] != false && hasDate) {
                             OutlinedButton(onClick = { showDatePicker = true }, modifier = Modifier.fillMaxWidth()) {
                                 Text(fmtDateTime(Date(remindDate)))
                             }
                         }
-                        SwitchRow("Rappel actif", remind) { remind = it }
-                        LookupDropdown("Fréquence", frequency, freqOptions) { frequency = it }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (state.taskFieldVisibility["reminder"] != false) SwitchRow("Rappel actif", remind) { remind = it }
+                        if (state.taskFieldVisibility["frequency"] != false) LookupDropdown("Fréquence", frequency, freqOptions) { frequency = it }
+                        if (state.taskFieldVisibility["duration"] != false) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(
                                 durHours.toString(), { durHours = it.toIntOrNull()?.coerceIn(0, 99) ?: 0 },
                                 label = { Text("Heures") }, singleLine = true,
@@ -400,25 +414,25 @@ fun TaskEditorScreen(
                 GlassCard {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Organisation", fontWeight = FontWeight.Bold, color = LocalAppTheme.current.accent, fontSize = 13.sp)
-                        LookupDropdown("Matière", subjectId, listOf(0 to "—") + state.subjects.map { it.int("subject_id") to it.str("subject_name") }) { subjectId = it; if (chapterId != 0) chapterId = 0 }
-                        LookupDropdown(
+                        if (state.taskFieldVisibility["subject_id"] != false) LookupDropdown("Matière", subjectId, listOf(0 to "—") + state.subjects.map { it.int("subject_id") to it.str("subject_name") }) { subjectId = it; if (chapterId != 0) chapterId = 0 }
+                        if (state.taskFieldVisibility["chapter_id"] != false) LookupDropdown(
                             "Chapitre", chapterId,
                             listOf(0 to "—") + state.chapters.filter { subjectId == 0 || it.int("subject_id") == subjectId }
                                 .map { it.int("lesson_id") to it.str("lesson_name") },
                         ) { chapterId = it }
-                        LookupDropdown("Méthode", methodId, listOf(0 to "—") + store.methodOptions().map { it.id to it.name }) { methodId = it }
-                        LookupDropdown("Priorité", priorityId, listOf(0 to "—") + store.lookupOptions("priorities", idKey = "priority_id").map { it.id to it.name.ifEmpty { "Priorité ${it.id}" } }) { priorityId = it }
-                        LookupDropdown("Attention", attentionId, listOf(0 to "—") + store.lookupOptions("attention", idKey = "attention_level_id").map { it.id to it.name.ifEmpty { "Attention ${it.id}" } }) { attentionId = it }
-                        LookupDropdown("Drapeau", flagId, listOf(0 to "—") + store.lookupOptions("flags", idKey = "flag_id").map { it.id to it.name.ifEmpty { "Drapeau ${it.id}" } }) { flagId = it }
-                        LookupDropdown("Étiquette", labelId, listOf(0 to "—") + store.lookupOptions("labels", idKey = "label_id").map { it.id to it.name.ifEmpty { "Étiquette ${it.id}" } }) { labelId = it }
-                        LookupDropdown("Action liée", linkedAction, actions) { linkedAction = it }
+                        if (state.taskFieldVisibility["methods_id"] != false) LookupDropdown("Méthode", methodId, listOf(0 to "—") + store.methodOptions().map { it.id to it.name }) { methodId = it }
+                        if (state.taskFieldVisibility["priority_id"] != false) LookupDropdown("Priorité", priorityId, listOf(0 to "—") + store.lookupOptions("priorities", idKey = "priority_id").map { it.id to it.name.ifEmpty { "Priorité ${it.id}" } }) { priorityId = it }
+                        if (state.taskFieldVisibility["attention_level_id"] != false) LookupDropdown("Attention", attentionId, listOf(0 to "—") + store.lookupOptions("attention", idKey = "attention_level_id").map { it.id to it.name.ifEmpty { "Attention ${it.id}" } }) { attentionId = it }
+                        if (state.taskFieldVisibility["flags_id"] != false) LookupDropdown("Drapeau", flagId, listOf(0 to "—") + store.lookupOptions("flags", idKey = "flag_id").map { it.id to it.name.ifEmpty { "Drapeau ${it.id}" } }) { flagId = it }
+                        if (state.taskFieldVisibility["labels_id"] != false) LookupDropdown("Étiquette", labelId, listOf(0 to "—") + store.lookupOptions("labels", idKey = "label_id").map { it.id to it.name.ifEmpty { "Étiquette ${it.id}" } }) { labelId = it }
+                        if (state.taskFieldVisibility["linked_action"] != false) LookupDropdown("Action liée", linkedAction, actions) { linkedAction = it }
                     }
                 }
 
                 GlassCard {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Notes", fontWeight = FontWeight.Bold, color = LocalAppTheme.current.accent, fontSize = 13.sp)
-                        OutlinedTextField(comments, { comments = it }, label = { Text("Commentaires") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
+                        if (state.taskFieldVisibility["comments"] != false) OutlinedTextField(comments, { comments = it }, label = { Text("Commentaires") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
                     }
                 }
 

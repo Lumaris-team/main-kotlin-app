@@ -33,6 +33,7 @@ class Store(
         val subjects: List<Row> = emptyList(),
         val chapters: List<Row> = emptyList(),
         val meta: Map<String, List<Row>> = emptyMap(),
+        val taskFieldVisibility: Map<String, Boolean> = Store.taskFieldOptions.associate { it.first to true },
         val isLoading: Boolean = false,
         val lastError: String? = null,
         val theme: AppTheme = AppTheme.Fallback,
@@ -43,6 +44,21 @@ class Store(
 
     companion object {
         val tableOrder = listOf("tasks", "repeat_tasks", "events", "repeat_events", "trash_tasks", "trash_events")
+        const val taskFieldsSetting = "tasks.field_visibility"
+        val taskFieldOptions = listOf(
+            "priority_id" to "Priorité", "attention_level_id" to "Attention",
+            "subject_id" to "Matière", "chapter_id" to "Chapitre",
+            "methods_id" to "Méthode", "learn_method" to "Méthode d’apprentissage",
+            "flags_id" to "Drapeau", "labels_id" to "Étiquette", "type_id" to "Type",
+            "path" to "Dossier", "text_body" to "Détails", "comments" to "Commentaires",
+            "linked_action" to "Action liée", "remind_date" to "Échéance",
+            "reminder" to "Rappel", "push_tasks" to "Notifications", "duration" to "Durée estimée",
+            "steps" to "Étapes", "urls" to "Liens", "attachements_id" to "Pièces jointes",
+            "is_homework" to "Marqueur devoir", "after_class" to "Après le cours",
+            "scope" to "Domaine", "daypart" to "Moment de la journée", "chapter_part_id" to "Partie du chapitre",
+            "ai_comments" to "Commentaire IA", "homeworks_id" to "Devoir ÉcoleDirecte", "ed_blocks" to "Interactions ÉcoleDirecte",
+            "frequency" to "Récurrence", "periods" to "Périodes incluses", "excludes_periods" to "Périodes exclues",
+        )
 
         fun factory(api: ApiClient, mirror: LocalMirror, context: Context) = viewModelFactory {
             initializer { Store(api, mirror, context.applicationContext) }
@@ -109,19 +125,25 @@ class Store(
                     val subjectsResp = async { api.subjects("list", buildJsonObject { put("all_chapters", true) }) }
                     val metaResp = async { api.tasks("meta") }
                     val settingsResp = async { runCatching { api.customization() }.getOrNull() }
+                    val workspacePrefsResp = async { runCatching { api.workspacePrefs() }.getOrNull() }
                     val t = tasksResp.await()
                     val s = subjectsResp.await()
                     val m = metaResp.await()
                     val settings = settingsResp.await()
+                    val workspacePrefs = workspacePrefsResp.await()
 
                     val tables = (t["tables"] as? JsonObject)?.mapValues { (_, v) -> (v as? JsonArray)?.objects() ?: emptyList() } ?: emptyMap()
                     val subjects = (s["subjects"] as? JsonArray)?.objects() ?: emptyList()
                     val chapters = (s["chapters"] as? JsonArray)?.objects() ?: emptyList()
                     val meta = (m["meta"] as? JsonObject)?.mapValues { (_, v) -> (v as? JsonArray)?.objects() ?: emptyList() } ?: emptyMap()
                     val theme = if (settings != null && settings.isNotEmpty()) AppTheme.from(settings) else _state.value.theme
+                    val taskFieldsValue = (workspacePrefs?.get(taskFieldsSetting) as? JsonObject)?.get("value") as? JsonObject
+                    val taskFields = taskFieldOptions.associate { (key, _) ->
+                        key to ((taskFieldsValue?.get(key) as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: true)
+                    }
 
                     _state.update {
-                        it.copy(tables = tables, subjects = subjects, chapters = chapters, meta = meta, theme = theme)
+                        it.copy(tables = tables, subjects = subjects, chapters = chapters, meta = meta, theme = theme, taskFieldVisibility = taskFields)
                     }
                     persistAndDump(tables, subjects, chapters)
                 }
@@ -152,6 +174,20 @@ class Store(
 
     fun chapterName(id: Int): String =
         _state.value.chapters.firstOrNull { it.int("lesson_id") == id }?.str("lesson_name") ?: ""
+
+    suspend fun setTaskFieldVisibility(key: String, visible: Boolean) {
+        if (taskFieldOptions.none { it.first == key }) return
+        val next = _state.value.taskFieldVisibility.toMutableMap().apply { put(key, visible) }
+        _state.update { it.copy(taskFieldVisibility = next) }
+        api.workspacePrefPut(taskFieldsSetting, buildJsonObject { next.forEach { (field, enabled) -> put(field, enabled) } })
+    }
+
+    fun applyTaskFieldVisibility(value: JsonObject) {
+        val next = taskFieldOptions.associate { (key, _) ->
+            key to ((value[key] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: true)
+        }
+        _state.update { it.copy(taskFieldVisibility = next) }
+    }
 
     // MARK: - Mutations
 
