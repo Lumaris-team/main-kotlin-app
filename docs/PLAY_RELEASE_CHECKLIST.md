@@ -7,7 +7,7 @@
 - [ ] Tester une installation propre et une mise à jour par-dessus la version précédente.
 - [ ] Vérifier connexion, renouvellement de session, expiration et déconnexion.
 - [ ] Vérifier widgets et raccourcis après redémarrage du téléphone et après actualisation du workspace.
-- [ ] Vérifier micro refusé/accordé, reconnaissance française, arrêt au changement d’écran, silence de 3 secondes, cadenas, mute et fin de synthèse.
+- [ ] Vérifier micro refusé/accordé, reconnaissance française, fin de phrase native, mise en pause après 20 secondes sans parole, arrêt au changement d’écran, cadenas, mute et fin de synthèse.
 - [ ] Vérifier une action Luma à confirmer et son annulation avant de publier.
 - [ ] Vérifier participation LumaQuiz sans session, code invalide, lien de partage et l’écran de contrôle du créateur.
 - [ ] Vérifier création LumaQuiz depuis une matière et un chapitre, chaque type de question activé, le modèle de correction, les options de commentaires, le partage et le contrôle hôte.

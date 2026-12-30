@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -145,6 +146,9 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
     var conversationName by remember { mutableStateOf("Luma") }
     var conversations by remember { mutableStateOf(emptyList<JsonObject>()) }
     var confirmationListening by remember { mutableStateOf(false) }
+    var voiceLevel by remember { mutableStateOf(0f) }
+    var silenceExpired by remember { mutableStateOf(false) }
+    var pauseVoiceAfterSilence by remember { mutableStateOf(false) }
     var silenceJob by remember { mutableStateOf<Job?>(null) }
     var restartListening by remember { mutableStateOf<(() -> Unit)?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
@@ -231,7 +235,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
             if (listenOnly) {
                 phase = "Écoute seule · je garde le silence"
                 restartListening?.invoke()
-            } else if (fromVoice && muted) {
+            } else if (fromVoice && muted && !pauseVoiceAfterSilence) {
                 phase = "Je t’écoute"
                 if (pending?.get("confirmation_mode")?.toString()?.trim('"') == "direct") {
                     scope.launch { confirmDirect() }
@@ -254,12 +258,44 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
         putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
     }
 
-    fun startListening() {
+    fun armSilence() {
+        silenceJob?.cancel()
+        silenceJob = scope.launch {
+            delay(20_000)
+            if (silenceExpired) return@launch
+            silenceExpired = true
+            val heard = transcript.trim()
+            listening = false
+            voiceLevel = 0f
+            recognizer?.cancel()
+            transcript = ""
+            if (listenOnly) {
+                if (heard.isNotBlank()) lockedText = listOf(lockedText, heard).filter(String::isNotBlank).joinToString(" ")
+                phase = "Micro en pause · 20 s sans parole"
+            } else if (confirmationListening) {
+                confirmationListening = false
+                phase = "Confirmation expirée · touche le micro pour reprendre"
+            } else if (heard.isNotBlank()) {
+                pauseVoiceAfterSilence = true
+                send(heard, fromVoice = true)
+            } else {
+                error = "Le micro s’est mis en pause après 20 secondes sans parole."
+                phase = "Micro en pause · touche le micro pour reprendre"
+            }
+        }
+    }
+
+    fun startListening(resetSilence: Boolean = true) {
         if (recognizer == null || busy || speaking) return
         liveReplyVisible = false
-        silenceJob?.cancel()
+        if (resetSilence) {
+            silenceExpired = false
+            pauseVoiceAfterSilence = false
+            armSilence()
+        }
         transcript = ""
         error = null
+        voiceLevel = 0f
         phase = if (listenOnly) "Écoute seule · je garde le silence" else "Je t’écoute"
         listening = true
         runCatching { recognizer.startListening(listenIntent()) }
@@ -267,43 +303,37 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
     }
     restartListening = { startListening() }
 
-    fun armSilence() {
-        silenceJob?.cancel()
-        val heard = transcript.trim()
-        if (heard.isEmpty()) return
-        silenceJob = scope.launch {
-            delay(3_000)
-            if (!listening) return@launch
-            // Cancel avoids a late onResults callback racing the request made
-            // from the latest partial transcript after the three-second gap.
-            recognizer?.cancel()
+    fun handleFinalTranscript(raw: String) {
+        val heard = raw.trim().ifBlank { transcript.trim() }
+        if (heard.isEmpty()) {
             listening = false
-            if (confirmationListening) {
-                val answer = heard.lowercase(Locale.forLanguageTag("fr-FR"))
-                recognizer?.cancel(); listening = false; confirmationListening = false
-                val request = pending
-                if (request != null) {
-                    val yes = answer.startsWith("oui") || answer.startsWith("ok") || answer.startsWith("confirme") || answer.startsWith("enregistre")
-                    val no = answer.startsWith("non") || answer.startsWith("annule") || answer.startsWith("stop")
-                    if (yes || no) scope.launch {
-                        runCatching { api.lumaConfirm(request.str("id"), yes) }
-                        pending = null
-                        phase = "Prête quand tu veux"
-                    } else {
-                        error = "Dis oui pour enregistrer, ou non pour annuler."
-                        phase = "Dis oui ou non"
-                    }
-                }
-            } else if (listenOnly) {
-                lockedText = listOf(lockedText, heard).filter(String::isNotBlank).joinToString(" ")
-                transcript = ""
-                phase = "Écoute seule · je garde le silence"
-                delay(180)
-                startListening()
+            if (!silenceExpired) scope.launch { delay(180); startListening(resetSilence = false) }
+            return
+        }
+        silenceJob?.cancel()
+        transcript = ""
+        listening = false
+        voiceLevel = 0f
+        if (confirmationListening) {
+            confirmationListening = false
+            val request = pending
+            val answer = heard.lowercase(Locale.forLanguageTag("fr-FR"))
+            val yes = answer.startsWith("oui") || answer.startsWith("ok") || answer.startsWith("confirme") || answer.startsWith("enregistre")
+            val no = answer.startsWith("non") || answer.startsWith("annule") || answer.startsWith("stop")
+            if (request != null && (yes || no)) scope.launch {
+                runCatching { api.lumaConfirm(request.str("id"), yes) }
+                    .onSuccess { pending = null; phase = "Prête quand tu veux" }
+                    .onFailure { error = it.message ?: "La confirmation a échoué." }
             } else {
-                transcript = ""
-                send(heard, fromVoice = true)
+                error = "Dis oui pour enregistrer, ou non pour annuler."
+                phase = "Dis oui ou non"
             }
+        } else if (listenOnly) {
+            lockedText = listOf(lockedText, heard).filter(String::isNotBlank).joinToString(" ")
+            phase = "Écoute seule · je garde le silence"
+            scope.launch { delay(180); if (!silenceExpired) startListening() }
+        } else {
+            scope.launch { send(heard, fromVoice = true) }
         }
     }
 
@@ -334,31 +364,33 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
         if (recognizer != null) {
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) { listening = true }
-                override fun onBeginningOfSpeech() { phase = if (listenOnly) "Je t’entends" else "Je t’écoute" }
-                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBeginningOfSpeech() {
+                    phase = if (listenOnly) "Je t’entends" else "Je t’écoute"
+                    armSilence()
+                }
+                override fun onRmsChanged(rmsdB: Float) {
+                    val target = ((rmsdB + 52f) / 52f).coerceIn(0f, 1f) * 0.18f
+                    voiceLevel = voiceLevel * 0.72f + target * 0.28f
+                }
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() { armSilence() }
+                override fun onEndOfSpeech() = Unit
                 override fun onError(code: Int) {
                     listening = false
-                    if (code == SpeechRecognizer.ERROR_CLIENT) return
-                    if (listenOnly && !busy) {
-                        scope.launch { delay(240); startListening() }
-                    } else if (transcript.isNotBlank()) {
-                        listening = true
-                        armSilence()
-                    } else if (code != SpeechRecognizer.ERROR_CLIENT) {
-                        phase = "Prête quand tu veux"
-                    }
+                    if (code == SpeechRecognizer.ERROR_CLIENT || silenceExpired) return
+                    if (transcript.isNotBlank()) handleFinalTranscript(transcript)
+                    else if (!busy) scope.launch { delay(240); if (!silenceExpired) startListening(resetSilence = false) }
                 }
                 override fun onResults(results: Bundle?) {
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    if (text.isNotBlank()) transcript = text
-                    listening = true
-                    armSilence()
+                    handleFinalTranscript(text)
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
                     val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    if (text.isNotBlank()) { transcript = text; phase = if (listenOnly) "Je t’entends" else "Je t’écoute"; armSilence() }
+                    if (text.isNotBlank() && text != transcript) {
+                        transcript = text
+                        phase = if (listenOnly) "Je t’entends" else "Je t’écoute"
+                        armSilence()
+                    }
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
@@ -429,7 +461,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
             override fun onStart(utteranceId: String?) { speaking = true }
             override fun onDone(utteranceId: String?) {
                 speaking = false
-                if (utteranceId == "luma-reply" && !muted && !listenOnly) {
+                if (utteranceId == "luma-reply" && !muted && !listenOnly && !pauseVoiceAfterSilence) {
                     if (pending?.get("confirmation_mode")?.toString()?.trim('"') == "direct") {
                         scope.launch { confirmDirect() }
                     } else if (confirmationListening) {
@@ -486,7 +518,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    LumaGalaxyCanvas(palette.colors, phase, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 18.dp))
+                    LumaGalaxyCanvas(palette.colors, phase, voiceLevel, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 18.dp))
                     Text(phase, color = palette.colors.first(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.1.sp)
                     AnimatedVisibility(
                         visible = liveReplyVisible && liveReply != null,
@@ -609,7 +641,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
                         Icon(if (listening) Icons.Default.Stop else Icons.Default.Mic, if (listening) "Arrêter l’écoute" else "Parler à Luma", tint = if (listening) Color(0xFFFF798E) else palette.colors.first())
                     }
                 }
-                Text("Luma attend trois secondes de silence avant de répondre. Le micro s’arrête pendant sa réponse.", color = Color.White.copy(alpha = 0.48f), fontSize = 10.sp, textAlign = TextAlign.Center,
+                Text("Luma détecte la fin de ta phrase. Après 20 secondes sans parole, le micro se met en pause.", color = Color.White.copy(alpha = 0.48f), fontSize = 10.sp, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp, start = 10.dp, end = 10.dp))
             }
         }
@@ -723,20 +755,21 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false) {
 }
 
 @Composable
-private fun LumaGalaxyCanvas(colors: List<Color>, phase: String, modifier: Modifier = Modifier) {
+private fun LumaGalaxyCanvas(colors: List<Color>, phase: String, voiceLevel: Float, modifier: Modifier = Modifier) {
     val duration = when {
         phase.contains("réfléchis", true) -> 1800
-        phase.contains("t’entends", true) || phase.contains("écoute", true) -> 3600
         else -> 9000
     }
     val transition = rememberInfiniteTransition(label = "luma-galaxy")
     val rotation by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(duration, easing = LinearEasing), RepeatMode.Restart), label = "rotation")
+    val voiceMotion by animateFloatAsState(voiceLevel, animationSpec = tween(260), label = "voice-motion")
     Canvas(modifier) {
         val cx = size.width / 2f
         val cy = size.height / 2f
         val r = minOf(size.width, size.height) * 0.32f
         val tube = minOf(size.width, size.height) * 0.13f
         val angle = Math.toRadians(rotation.toDouble())
+        val softVoiceScale = 1f + voiceMotion * 0.075f
         for (uIndex in 0 until 210) {
             val u = (uIndex / 210.0) * Math.PI * 2.0 + angle
             for (vIndex in 0 until 7) {
@@ -745,8 +778,8 @@ private fun LumaGalaxyCanvas(colors: List<Color>, phase: String, modifier: Modif
                 val y0 = (r + v * kotlin.math.cos(u / 2.0)) * kotlin.math.sin(u)
                 val z0 = v * kotlin.math.sin(u / 2.0)
                 val depth = 1.0 + z0 / (tube * 5.0)
-                val x = cx + ((x0 + z0 * 0.32) * depth).toFloat()
-                val y = cy + ((y0 - z0 * 0.24) * depth).toFloat()
+                val x = cx + ((x0 + z0 * 0.32) * depth * softVoiceScale).toFloat()
+                val y = cy + ((y0 - z0 * 0.24) * depth * softVoiceScale).toFloat()
                 val alpha = (0.32f + (vIndex % 3) * 0.18f).coerceIn(0.25f, 0.8f)
                 val color = colors[(uIndex / 23 + vIndex) % colors.size].copy(alpha = alpha)
                 drawCircle(color, radius = if (vIndex == 3) 2.0.dp.toPx() else 1.35.dp.toPx(), center = Offset(x, y))

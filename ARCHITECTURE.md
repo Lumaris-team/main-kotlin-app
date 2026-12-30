@@ -28,7 +28,7 @@ AuthManager ── login/exchange ──> authentication-client-worker du compte
 
 ## Voix Luma
 
-`LumaScreen` utilise `SpeechRecognizer` et `TextToSpeech` du système Android. L’autorisation du micro est demandée à l’usage, l’écoute est suspendue pendant la synthèse vocale et l’envoi automatique attend trois secondes après la dernière transcription. Le mode cadenas garde la transcription en mémoire d’écran jusqu’au déverrouillage. La destruction de l’écran arrête reconnaissance et synthèse.
+`LumaScreen` utilise `SpeechRecognizer` et `TextToSpeech` du système Android. L’autorisation du micro est demandée à l’usage, l’écoute est suspendue pendant la synthèse vocale et le résultat final du reconnaisseur déclenche l’envoi. Un coupe-circuit met le micro en pause après 20 secondes sans parole, y compris en écoute seule. Le mode cadenas garde la transcription en mémoire d’écran jusqu’au déverrouillage. La destruction de l’écran arrête reconnaissance et synthèse.
 
 Le système Android choisit une voix française installée. Si une voix féminine française n’est pas présente, la voix système par défaut est utilisée.
 
