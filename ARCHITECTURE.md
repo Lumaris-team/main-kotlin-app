@@ -28,9 +28,9 @@ AuthManager ── login/exchange ──> authentication-client-worker du compte
 
 ## Voix Luma
 
-`LumaScreen` utilise `SpeechRecognizer` et `TextToSpeech` du système Android. L’autorisation du micro est demandée à l’usage, l’écoute est suspendue pendant la synthèse vocale et le résultat final du reconnaisseur déclenche l’envoi. Un coupe-circuit met le micro en pause après 20 secondes sans parole, y compris en écoute seule. Le mode cadenas garde la transcription en mémoire d’écran jusqu’au déverrouillage. La destruction de l’écran arrête reconnaissance et synthèse.
+`LumaScreen` utilise `SpeechRecognizer` pour l’entrée vocale, puis `/api/luma/speak` pour la sortie. La synthèse est générée par le service vocal Lumaris avec la voix française féminine Hélène et lue depuis un MP3 en mémoire; le timbre ne dépend donc pas des voix installées sur Android. L’autorisation du micro est demandée à l’usage, l’écoute est suspendue pendant la lecture et le résultat final du reconnaisseur déclenche l’envoi. Un coupe-circuit met le micro en pause après 20 secondes sans parole, y compris en écoute seule. Le mode cadenas garde la transcription en mémoire d’écran jusqu’au déverrouillage. La destruction de l’écran arrête reconnaissance et lecture.
 
-Le système Android choisit une voix française installée. Si une voix féminine française n’est pas présente, la voix système par défaut est utilisée.
+Dans l’espace parent, Luma est limitée à la lecture. Elle ne charge pas d’historique ni de préférences, n’envoie pas d’identifiant de conversation, et le fil reste uniquement en mémoire d’écran jusqu’à la fermeture. Les routes parentales ne permettent ni proposition ni confirmation d’écriture.
 
 ## LumaQuiz invité
 

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import android.util.Base64
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -124,6 +125,14 @@ class ApiClient(private val auth: AuthManager) {
             conversationName?.let { put("conversation_name", it) }
         }) as? JsonObject)
             ?: JsonObject(emptyMap())
+
+    suspend fun lumaSpeak(text: String): ByteArray {
+        val response = call("api/luma/speak", body = buildJsonObject { put("text", text) }) as? JsonObject
+            ?: throw APIError.BadResponse
+        val audio = response.str("audio")
+        if (audio.isBlank()) throw APIError.Worker("La voix de Luma est indisponible.")
+        return Base64.decode(audio, Base64.DEFAULT)
+    }
 
     suspend fun lumaHistory(): List<Row> {
         val resp = call("api/luma/history", method = "GET") as? JsonObject ?: return emptyList()

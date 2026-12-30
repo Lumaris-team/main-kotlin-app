@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
@@ -77,13 +78,18 @@ fun ParentApp(auth: AuthManager, api: ApiClient) {
     }
     LaunchedEffect(Unit) { load() }
 
+    if (tab == 3) {
+        LumaScreen(api = api, parentReadOnly = true, onExit = { tab = 0 })
+        return
+    }
+
     Scaffold(
         topBar = { TopAppBar(title = { Text("Espace parents") }, actions = {
             IconButton(onClick = { scope.launch { load() } }, enabled = !loading) { Icon(Icons.Default.Refresh, "Actualiser") }
             IconButton(onClick = { scope.launch { auth.signOut() } }) { Icon(Icons.Default.ExitToApp, "Se déconnecter") }
         }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)) },
         bottomBar = { NavigationBar(containerColor = Color(0xF2080912)) {
-            listOf("Accueil" to Icons.Default.Home, "Planning" to Icons.Default.CalendarMonth, "Notes" to Icons.Default.BarChart).forEachIndexed { index, item ->
+            listOf("Accueil" to Icons.Default.Home, "Planning" to Icons.Default.CalendarMonth, "Notes" to Icons.Default.BarChart, "Luma" to Icons.Default.Mic).forEachIndexed { index, item ->
                 NavigationBarItem(selected = tab == index, onClick = { tab = index }, icon = { Icon(item.second, null) }, label = { Text(item.first, fontSize = 11.sp) })
             }
         } }, containerColor = Color.Transparent,
