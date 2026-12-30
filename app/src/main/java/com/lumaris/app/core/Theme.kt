@@ -13,17 +13,17 @@ import kotlin.math.sin
 
 /// Theme mirrored from the web dashboard customization
 /// (GET /api/settings/customization → background_* fields).
-/// Same gradient stops as the website: c1 0% → c3 50% → c2 100%.
+/// Same gradient stops as the website: c1 0% → c2 50% → c3 100%.
 data class AppTheme(
     val accent: Color = Color(0xFF00D4FF),
     val accentStrong: Color = Color(0xFF2B7FFF),
     val fontWeight: Int = 500,
     val fontSizeSp: Int = 16,
-    private val c1: Color = Color(0xFF0B3F91),
-    private val c2: Color = Color(0xFF1C8CFF),
-    private val c3: Color = Color(0xFF8B5CF6),
+    private val c1: Color = Color(0xFF04070F),
+    private val c2: Color = Color(0xFF0B2540),
+    private val c3: Color = Color(0xFF1B4E8C),
     private val solidColor: Color? = null,
-    private val gradientStyle: String = "linear",
+    private val gradientStyle: String = "diffuse",
     private val gradientDeg: Float = 135f,
 ) {
     companion object {
@@ -32,11 +32,11 @@ data class AppTheme(
         fun from(settings: JsonObject): AppTheme {
             var accent = Color(0xFF00D4FF)
             var accentStrong = Color(0xFF2B7FFF)
-            var c1 = Color(0xFF0B3F91)
-            var c2 = Color(0xFF1C8CFF)
-            var c3 = Color(0xFF8B5CF6)
+            var c1 = Color(0xFF04070F)
+            var c2 = Color(0xFF0B2540)
+            var c3 = Color(0xFF1B4E8C)
             var solid: Color? = null
-            var style = "linear"
+            var style = "diffuse"
             var deg = 135f
             var weight = 500
             var size = 16
@@ -48,7 +48,7 @@ data class AppTheme(
                 hex(settings.str("background_solid_color"))?.let { solid = it }
             }
             settings.str("background_gradient_style").let {
-                if (it == "radial" || it == "linear") style = it
+                if (it == "radial" || it == "linear" || it == "diffuse") style = it
             }
             settings.str("background_gradient_orientation").removeSuffix("deg").toFloatOrNull()?.let { deg = it }
             settings.str("background_font_weight").toIntOrNull()?.let { weight = it }
@@ -74,10 +74,20 @@ data class AppTheme(
 
     /// Full-bleed background brush — call inside BoxWithConstraints so the
     /// gradient vector matches the real canvas size (like the website body).
-    fun backgroundBrush(width: Float, height: Float): Brush {
-        solidColor?.let { return Brush.linearGradient(listOf(it, it), Offset.Zero, Offset(width, height)) }
-        val stops = listOf(c1, c3, c2)
-        if (gradientStyle == "radial") return Brush.radialGradient(stops)
+    fun backgroundBrushes(width: Float, height: Float): List<Brush> {
+        solidColor?.let { return listOf(Brush.linearGradient(listOf(it, it), Offset.Zero, Offset(width, height))) }
+        val stops = listOf(c1, c2, c3)
+        if (gradientStyle == "diffuse") {
+            val radius = kotlin.math.hypot(width.toDouble(), height.toDouble()).toFloat() * 0.72f
+            return listOf(
+                Brush.linearGradient(listOf(c1, c1), Offset.Zero, Offset(width, height)),
+                Brush.radialGradient(listOf(c2.copy(alpha = 0.48f), c2.copy(alpha = 0.14f), Color.Transparent), Offset(width * 0.12f, height * 0.16f), radius * 0.72f),
+                Brush.radialGradient(listOf(c3.copy(alpha = 0.38f), c3.copy(alpha = 0.10f), Color.Transparent), Offset(width * 0.86f, height * 0.22f), radius * 0.66f),
+                Brush.radialGradient(listOf(c2.copy(alpha = 0.30f), Color.Transparent), Offset(width * 0.57f, height * 0.94f), radius * 0.68f),
+                Brush.radialGradient(listOf(c3.copy(alpha = 0.20f), Color.Transparent), Offset(width * 0.06f, height * 0.76f), radius * 0.54f),
+            )
+        }
+        if (gradientStyle == "radial") return listOf(Brush.radialGradient(stops))
         // CSS angle (0deg = up, clockwise) → gradient start/end offsets
         val rad = Math.toRadians(gradientDeg.toDouble())
         val dx = sin(rad).toFloat()
@@ -87,11 +97,11 @@ data class AppTheme(
         val cx = width / 2f; val cy = height / 2f
         val sx = cx - dx * diag; val sy = cy - dy * diag
         val ex = cx + dx * diag; val ey = cy + dy * diag
-        return Brush.linearGradient(
+        return listOf(Brush.linearGradient(
             colors = stops,
             start = androidx.compose.ui.geometry.Offset(sx, sy),
             end = androidx.compose.ui.geometry.Offset(ex, ey),
-        )
+        ))
     }
 
     /// Glass card style — mirrors .themeCard()/.liquidGlass() translucency.

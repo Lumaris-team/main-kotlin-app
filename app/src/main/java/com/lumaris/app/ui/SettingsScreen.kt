@@ -80,12 +80,12 @@ fun SettingsScreen(store: Store, api: ApiClient) {
     val scope = rememberCoroutineScope()
 
     var backgroundType by remember { mutableStateOf("gradient") }
-    var gradientStyle by remember { mutableStateOf("linear") }
+    var gradientStyle by remember { mutableStateOf("diffuse") }
     var gradientOrientation by remember { mutableStateOf("135deg") }
-    var color1 by remember { mutableStateOf(Color(0xFF0B3F91)) }
-    var color3 by remember { mutableStateOf(Color(0xFF8B5CF6)) }
-    var color2 by remember { mutableStateOf(Color(0xFF1C8CFF)) }
-    var solidColor by remember { mutableStateOf(Color(0xFF080F1A)) }
+    var color1 by remember { mutableStateOf(Color(0xFF04070F)) }
+    var color2 by remember { mutableStateOf(Color(0xFF0B2540)) }
+    var color3 by remember { mutableStateOf(Color(0xFF1B4E8C)) }
+    var solidColor by remember { mutableStateOf(Color(0xFF04070F)) }
     var fontWeight by remember { mutableStateOf("500") }
     var fontSize by remember { mutableDoubleStateOf(16.0) }
 
@@ -115,7 +115,7 @@ fun SettingsScreen(store: Store, api: ApiClient) {
     suspend fun load() {
         val s = runCatching { api.customization() }.getOrNull() ?: return
         backgroundType = s.str("background_type").ifEmpty { "gradient" }
-        gradientStyle = s.str("background_gradient_style").ifEmpty { "linear" }
+        gradientStyle = s.str("background_gradient_style").ifEmpty { "diffuse" }
         gradientOrientation = s.str("background_gradient_orientation").ifEmpty { "135deg" }
         com.lumaris.app.core.AppTheme.hex(s.str("background_color_1"))?.let { color1 = it }
         com.lumaris.app.core.AppTheme.hex(s.str("background_color_3"))?.let { color3 = it }
@@ -266,9 +266,10 @@ fun SettingsScreen(store: Store, api: ApiClient) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(120.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(previewBrush(backgroundType, gradientStyle, gradientOrientation, color1, color3, color2, solidColor)),
+                        .clip(RoundedCornerShape(16.dp)),
                 ) {
+                    previewBrushes(backgroundType, gradientStyle, gradientOrientation, color1, color2, color3, solidColor)
+                        .forEach { brush -> Box(Modifier.matchParentSize().background(brush)) }
                     Text("Aperçu", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp,
                         modifier = Modifier.align(Alignment.Center), fontWeight = FontWeight.SemiBold)
                 }
@@ -284,7 +285,7 @@ fun SettingsScreen(store: Store, api: ApiClient) {
                             backgroundType,
                         ) { backgroundType = it }
                         if (backgroundType == "gradient") {
-                            SegmentedPicker(listOf("Linéaire" to "linear", "Radial" to "radial"), gradientStyle) { gradientStyle = it }
+                            SegmentedPicker(listOf("Linéaire" to "linear", "Radial" to "radial", "Diffus" to "diffuse"), gradientStyle) { gradientStyle = it }
                             if (gradientStyle == "linear") {
                                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     orientations.forEach { o ->
@@ -506,14 +507,22 @@ private fun hex(c: Color): String =
         (c.red * 255).toInt(), (c.green * 255).toInt(), (c.blue * 255).toInt(),
     )
 
-@Composable
-private fun previewBrush(
+private fun previewBrushes(
     type: String, style: String, orientation: String,
-    c1: Color, c3: Color, c2: Color, solid: Color,
-): androidx.compose.ui.graphics.Brush {
-    if (type == "solid") return androidx.compose.ui.graphics.Brush.verticalGradient(listOf(solid, solid))
-    val stops = listOf(c1, c3, c2)
-    if (style == "radial") return androidx.compose.ui.graphics.Brush.radialGradient(stops)
+    c1: Color, c2: Color, c3: Color, solid: Color,
+): List<androidx.compose.ui.graphics.Brush> {
+    if (type == "solid") return listOf(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(solid, solid)))
+    val stops = listOf(c1, c2, c3)
+    if (style == "diffuse") {
+        return listOf(
+            androidx.compose.ui.graphics.Brush.linearGradient(listOf(c1, c1), androidx.compose.ui.geometry.Offset.Zero, androidx.compose.ui.geometry.Offset(1000f, 600f)),
+            androidx.compose.ui.graphics.Brush.radialGradient(listOf(c2.copy(alpha = 0.48f), c2.copy(alpha = 0.14f), Color.Transparent), androidx.compose.ui.geometry.Offset(120f, 96f), 500f),
+            androidx.compose.ui.graphics.Brush.radialGradient(listOf(c3.copy(alpha = 0.38f), c3.copy(alpha = 0.10f), Color.Transparent), androidx.compose.ui.geometry.Offset(860f, 132f), 460f),
+            androidx.compose.ui.graphics.Brush.radialGradient(listOf(c2.copy(alpha = 0.30f), Color.Transparent), androidx.compose.ui.geometry.Offset(570f, 564f), 470f),
+            androidx.compose.ui.graphics.Brush.radialGradient(listOf(c3.copy(alpha = 0.20f), Color.Transparent), androidx.compose.ui.geometry.Offset(60f, 456f), 370f),
+        )
+    }
+    if (style == "radial") return listOf(androidx.compose.ui.graphics.Brush.radialGradient(stops))
     val deg = orientation.removeSuffix("deg").toFloatOrNull() ?: 135f
     val rad = Math.toRadians(deg.toDouble())
     val dx = kotlin.math.sin(rad).toFloat()
@@ -521,11 +530,11 @@ private fun previewBrush(
     val diag = 1.4f
     val sx = 0.5f - dx * diag / 2; val sy = 0.5f - dy * diag / 2
     val ex = 0.5f + dx * diag / 2; val ey = 0.5f + dy * diag / 2
-    return androidx.compose.ui.graphics.Brush.linearGradient(
+    return listOf(androidx.compose.ui.graphics.Brush.linearGradient(
         colors = stops,
         start = androidx.compose.ui.geometry.Offset(sx * 1000, sy * 1000),
         end = androidx.compose.ui.geometry.Offset(ex * 1000, ey * 1000),
-    )
+    ))
 }
 
 @Composable

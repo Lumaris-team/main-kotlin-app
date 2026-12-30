@@ -42,8 +42,11 @@ fun ThemedBackground(content: @Composable () -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(theme.backgroundBrush(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()))
-        )
+        ) {
+            theme.backgroundBrushes(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()).forEach { brush ->
+                Box(Modifier.fillMaxSize().background(brush))
+            }
+        }
         content()
     }
 }
