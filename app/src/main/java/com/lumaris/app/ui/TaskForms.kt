@@ -249,6 +249,7 @@ fun TaskEditorScreen(
     var comments by remember { mutableStateOf("") }
     var isDone by remember { mutableStateOf(false) }
     var isHomework by remember { mutableStateOf(false) }
+    var allowLumaToDoIt by remember { mutableStateOf(false) }
     var pushTasks by remember { mutableStateOf(false) }
     var remind by remember { mutableStateOf(false) }
     var hasDate by remember { mutableStateOf(false) }
@@ -281,6 +282,7 @@ fun TaskEditorScreen(
         row?.let { r ->
             title = r.str("title"); bodyText = r.str("text_body"); comments = r.str("comments")
             isDone = r.isDone(table); isHomework = r.bool("is_homework")
+            allowLumaToDoIt = r.bool("allow_luma_to_do_it")
             pushTasks = r.bool("push_tasks"); remind = r.bool("remind")
             subjectId = r.int("subject_id"); chapterId = r.int("chapter_id")
             methodId = r.int("methods_id"); priorityId = r.int("priority_id")
@@ -301,6 +303,9 @@ fun TaskEditorScreen(
             put("comments", comments)
             if (!table.contains("repeat")) put("is_done", if (isDone) 1 else 0)
             put("is_homework", if (isHomework) 1 else 0)
+            if (taskTable == "tasks" || taskTable == "repeat_tasks") {
+                put("allow_luma_to_do_it", if (allowLumaToDoIt) 1 else 0)
+            }
             put("push_tasks", if (pushTasks) 1 else 0)
             put("remind", if (remind) 1 else 0)
             put("subject_id", subjectId)
@@ -379,6 +384,10 @@ fun TaskEditorScreen(
                         if (state.taskFieldVisibility["text_body"] != false) OutlinedTextField(bodyText, { bodyText = it }, label = { Text("Détails") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
                         if (!table.contains("repeat")) SwitchRow("Terminée", isDone) { isDone = it }
                         if (state.taskFieldVisibility["is_homework"] != false) SwitchRow("Devoir", isHomework) { isHomework = it }
+                        if ((taskTable == "tasks" || taskTable == "repeat_tasks") && state.taskFieldVisibility["allow_luma_to_do_it"] != false) {
+                            SwitchRow("Luma peut s’en charger", allowLumaToDoIt) { allowLumaToDoIt = it }
+                            Text("Autorise Luma à réaliser l’action décrite par cette tâche. Cela ne la marque pas comme terminée.", color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp)
+                        }
                         if (state.taskFieldVisibility["push_tasks"] != false) SwitchRow("Notifications push", pushTasks) { pushTasks = it }
                     }
                 }

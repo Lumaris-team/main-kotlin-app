@@ -55,6 +55,7 @@ class Store(
             "reminder" to "Rappel", "push_tasks" to "Notifications", "duration" to "Durée estimée",
             "steps" to "Étapes", "urls" to "Liens", "attachements_id" to "Pièces jointes",
             "is_homework" to "Marqueur devoir", "after_class" to "Après le cours",
+            "allow_luma_to_do_it" to "Action réalisable par Luma",
             "scope" to "Domaine", "daypart" to "Moment de la journée", "chapter_part_id" to "Partie du chapitre",
             "ai_comments" to "Commentaire IA", "homeworks_id" to "Devoir ÉcoleDirecte", "ed_blocks" to "Interactions ÉcoleDirecte",
             "frequency" to "Récurrence", "periods" to "Périodes incluses", "excludes_periods" to "Périodes exclues",
