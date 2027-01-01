@@ -23,12 +23,12 @@ import java.util.concurrent.TimeUnit
 
 /// Authenticated API client — mirrors APIClient.swift:
 /// Bearer JWT, one silent renewal on 401, {resp} envelope unwrapped.
-class ApiClient(private val auth: AuthManager) {
+class ApiClient(private val auth: AuthManager, private val cacheDir: java.io.File? = null) {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
         .build()
 
     sealed class APIError(msg: String) : Exception(msg) {
@@ -116,17 +116,68 @@ class ApiClient(private val auth: AuthManager) {
         return (resp["marks"] as? JsonArray)?.objects() ?: emptyList()
     }
 
-    suspend fun lumaTurn(text: String, writePolicy: String = "confirm_written", initiative: String = "balanced", conversationId: String? = null, conversationName: String? = "Luma"): JsonObject =
-        (call("api/luma/turn", body = buildJsonObject {
+    suspend fun lumaTurn(text: String, writePolicy: String = "confirm_written", initiative: String = "balanced", conversationId: String? = null, conversationName: String? = "Luma", recent: List<Pair<String, String>> = emptyList()): JsonObject {
+        val request = buildJsonObject {
             put("text", text)
             put("write_policy", writePolicy)
             put("initiative", initiative)
             conversationId?.let { put("conversation_id", it) }
             conversationName?.let { put("conversation_name", it) }
-        }) as? JsonObject)
-            ?: JsonObject(emptyMap())
+            // No copy is kept by Lumaris: the app sends the last exchanges itself.
+            if (recent.isNotEmpty()) put("recent", JsonArray(recent.map { (role, said) ->
+                buildJsonObject { put("role", role); put("text", said.take(600)) }
+            }))
+        }
+        val first = call("api/luma/turn", body = request) as? JsonObject ?: return JsonObject(emptyMap())
+        if (first.str("type") != "research") return first
+        // First answer = what Luma wants to read; the second call reads it.
+        val plan = first["plan"] as? JsonObject
+        val next = if (plan != null) buildJsonObject { put("text", text); put("execute_plan", plan) }
+        else JsonObject(request + buildJsonObject {
+            put("execute_turn_id", first.str("turn_id"))
+            put("databases", first["databases"] as? JsonArray ?: JsonArray(emptyList()))
+            first.optStr("conversation_id")?.let { put("conversation_id", it) }
+            first.optStr("conversation_name")?.let { put("conversation_name", it) }
+        })
+        return call("api/luma/turn", body = next) as? JsonObject ?: JsonObject(emptyMap())
+    }
 
+    /// Questions parents may ask Luma (student account only); null = unlimited.
+    data class LumaParentQuota(val limit: Int?, val period: String, val used: Int)
+
+    suspend fun lumaParentQuota(): LumaParentQuota {
+        val raw = call("api/luma/parent-quota", method = "GET") as? JsonObject ?: throw APIError.BadResponse
+        fun number(key: String) = (raw[key] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt()
+        return LumaParentQuota(number("limit"), if (raw.str("period") == "week") "week" else "day", number("used") ?: 0)
+    }
+
+    suspend fun lumaParentQuotaPut(limit: Int?, period: String) {
+        workspacePrefPut("luma.parent.quota", buildJsonObject {
+            put("limit", limit?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("period", period)
+        })
+    }
+
+    /// Luma's voice. The short first sentences stay on the device so that they
+    /// start at once; replies are never written to disk.
     suspend fun lumaSpeak(text: String): ByteArray {
+        val file = if (LumaPhrases.isPhrase(text)) cacheDir?.let { java.io.File(it, "luma-voice-v1/" + text.filter(Char::isLetterOrDigit)) } else null
+        if (file == null) return requestSpeech(text)
+        withContext(Dispatchers.IO) { runCatching { file.takeIf { it.length() > 0 }?.readBytes() }.getOrNull() }?.let { return it }
+        val audio = requestSpeech(text)
+        withContext(Dispatchers.IO) {
+            runCatching {
+                file.parentFile?.mkdirs()
+                // Renamed once complete: a half-written file is never played.
+                val part = java.io.File.createTempFile("voice", ".part", file.parentFile)
+                part.writeBytes(audio)
+                if (!part.renameTo(file)) part.delete()
+            }
+        }
+        return audio
+    }
+
+    private suspend fun requestSpeech(text: String): ByteArray {
         val response = call("api/luma/speak", body = buildJsonObject { put("text", text) }) as? JsonObject
             ?: throw APIError.BadResponse
         val audio = response.str("audio")
@@ -367,6 +418,37 @@ class ApiClient(private val auth: AuthManager) {
     companion object {
         val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
+}
+
+/// First sentence Luma says while she works. Same rules as `announcementFor`
+/// in the website (lib/luma-voice.js).
+object LumaPhrases {
+    val waiting = sentence("ça")
+
+    private val topics = listOf(
+        Triple(Regex("\\b(?:notes?|moyennes?|bulletins?|resultats?|evaluations?)\\b"), "tes notes", "les notes"),
+        Triple(Regex("\\b(?:devoirs?|taches?|exercices?|echeances?)\\b"), "tes devoirs", "les devoirs"),
+        Triple(Regex("\\b(?:planning|emploi du temps|agenda|calendrier|horaires?|semaine)\\b"), "ton planning", "le planning"),
+    )
+    private val longRequest = Regex("\\b(?:compare|analyse|resume|synthese|bilan|fais le point|planifie|organise|prepare|explique[- ]moi en detail)")
+    /// « Garde ces notes » is an order, not an analysis.
+    private val order = Regex("^(?:garde|ajoute|cree|note|enregistre|rappelle|mets|modifie|supprime|marque|retiens|annule)\\b")
+    private val accents = Regex("\\p{Mn}+")
+
+    private fun sentence(subject: String) = "Je vais analyser $subject, un instant."
+
+    /// Empty when no announcement is useful.
+    fun announcement(text: String, parent: Boolean): String {
+        val plain = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD).replace(accents, "")
+            .replace('’', '\'').trim().lowercase(java.util.Locale.FRENCH)
+        if (plain.isEmpty() || order.containsMatchIn(plain)) return ""
+        topics.firstOrNull { it.first.containsMatchIn(plain) }?.let { return sentence(if (parent) it.third else it.second) }
+        return if (longRequest.containsMatchIn(plain)) waiting else ""
+    }
+
+    fun all(parent: Boolean): List<String> = listOf(waiting) + topics.map { sentence(if (parent) it.third else it.second) }
+
+    fun isPhrase(text: String): Boolean = text in all(false) || text in all(true)
 }
 
 /// Numeric coercion for JsonElement (D1 numbers arrive as JSON numbers).

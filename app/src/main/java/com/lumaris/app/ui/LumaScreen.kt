@@ -16,12 +16,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -35,6 +30,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -69,6 +66,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumaris.app.core.ApiClient
 import com.lumaris.app.core.LocalAppTheme
+import com.lumaris.app.core.LumaPhrases
 import com.lumaris.app.core.str
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -158,6 +158,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
     var writePolicy by remember { mutableStateOf("confirm_written") }
     var initiative by remember { mutableStateOf("balanced") }
     var showPolicy by remember { mutableStateOf(false) }
+    var parentQuota by remember { mutableStateOf<ApiClient.LumaParentQuota?>(null) }
     var showConversations by remember { mutableStateOf(false) }
     var conversationId by remember { mutableStateOf<String?>(null) }
     var conversationName by remember { mutableStateOf("Luma") }
@@ -173,13 +174,22 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
     val speechMutex = remember { Mutex() }
     val palette = lumaPalettes.firstOrNull { it.id == paletteId } ?: lumaPalettes.first()
 
-    suspend fun speak(text: String) {
+    // The audio is requested before waiting for its turn: the answer is being
+    // prepared while the first sentence is still heard. An announcement whose
+    // audio arrives after the answer stays silent.
+    suspend fun speak(text: String, isAnnouncement: Boolean = false, isUseful: () -> Boolean = { true }) {
         if (muted || text.isBlank()) return
+        if (!isAnnouncement) speaking = true
+        val audio = try { api.lumaSpeak(text) } catch (cancelled: CancellationException) { throw cancelled } catch (failure: Exception) {
+            // The reply stays on screen: no other voice replaces this one.
+            if (!isAnnouncement) { speaking = false; error = "La voix de Luma est indisponible pour le moment. Sa réponse est affichée." }
+            return
+        }
         speechMutex.withLock {
+            if (muted || !isUseful()) { if (!isAnnouncement) speaking = false; return }
             speaking = true
-            phase = "Je te réponds"
+            if (!isAnnouncement) phase = "Je te réponds"
             try {
-                val audio = api.lumaSpeak(text)
                 val player = MediaPlayer()
                 activePlayer = player
                 player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
@@ -211,7 +221,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
             } catch (cancelled: CancellationException) {
                 // Couper la voix cancels the local playback only.
             } catch (failure: Exception) {
-                error = failure.message ?: "La voix de Luma est indisponible."
+                if (!isAnnouncement) error = "La voix de Luma est indisponible pour le moment. Sa réponse est affichée."
             } finally { speaking = false }
         }
     }
@@ -227,29 +237,28 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
         val text = raw.trim()
         if (text.isEmpty() || busy || listenOnly) return
         if (!fromVoice) draft = ""
+        val recent = if (parentReadOnly) emptyList() else lines.takeLast(8).map { it.role to it.text }
         lines = lines + LumaLine("u-${System.nanoTime()}", "user", text)
         liveReplyVisible = false
         busy = true
         error = null
         phase = "Je réfléchis"
+        // First sentence, spoken while the request is already running.
+        var answered = false
+        val announcing = if (fromVoice && !muted) scope.launch {
+            val announcement = LumaPhrases.announcement(text, parentReadOnly)
+            if (announcement.isEmpty()) delay(2_500)
+            if (!answered) speak(announcement.ifEmpty { LumaPhrases.waiting }, isAnnouncement = true) { !answered }
+        } else null
         try {
-            if (fromVoice && !muted) speak("Je réfléchis.")
             val result = api.lumaTurn(text, if (parentReadOnly) "read_only" else writePolicy, initiative,
-                if (parentReadOnly) null else conversationId, if (parentReadOnly) null else conversationName)
+                if (parentReadOnly) null else conversationId, if (parentReadOnly) null else conversationName, recent)
             if (!parentReadOnly) {
                 result.str("conversation_id").takeIf { it.isNotBlank() }?.let { conversationId = it }
                 result.str("conversation_name").takeIf { it.isNotBlank() }?.let { conversationName = it }
             }
+            answered = true
             if (listenOnly) return
-            val events = result["events"] as? kotlinx.serialization.json.JsonArray
-            events?.forEach { node ->
-                val event = node as? JsonObject ?: return@forEach
-                val line = event.str("text")
-                if (line.isNotBlank()) {
-                    phase = line
-                    if (fromVoice && !muted) speak(line)
-                }
-            }
             val reply = result.str("text").ifEmpty { "Je n’ai pas pu répondre pour le moment." }
             if (result["show"]?.toString() != "false") {
                 val assistantLine = LumaLine("a-${System.nanoTime()}", "assistant", reply)
@@ -274,6 +283,9 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
             error = e.message ?: "Luma est momentanément indisponible."
             phase = "En attente"
         } finally {
+            answered = true
+            // After an error, the microphone waits for the end of the sentence.
+            if (speaking) announcing?.join()
             busy = false
             if (listenOnly) {
                 phase = "Écoute seule · je garde le silence"
@@ -450,12 +462,14 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
         runCatching { api.lumaConversations().take(10) }.onSuccess { recent ->
             conversations = recent
             val latest = recent.firstOrNull()
-            val stamp = latest?.str("lastMessageAt")?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+            val stamp = latest?.str("lastMessageAt")?.replace(' ', 'T')?.let { if (it.endsWith("Z")) it else "${it}Z" }
+                ?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
             val ageHours = stamp?.let { java.time.Duration.between(it, java.time.Instant.now()).toSeconds() / 3600.0 }
             if (latest != null && ageHours != null && ageHours >= 0 && ageHours <= 5) {
                 val id = latest.str("id")
                 runCatching { api.lumaConversation(id) }.onSuccess { history ->
                     conversationId = id
+                    conversationName = latest.str("name").ifBlank { "Luma" }
                     lines = history.mapNotNull { row ->
                         val role = row.str("role"); val text = row.str("text")
                         if (row["show"]?.toString() == "false" || role.isBlank() || text.isBlank()) null
@@ -486,6 +500,17 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
             if (level in listOf("guided", "balanced", "autonomous")) initiative = level
         }
         }
+    }
+
+    LaunchedEffect(Unit) {
+        // Saved once on the device: the first sentence then starts at once.
+        for (phrase in LumaPhrases.all(parentReadOnly)) {
+            if (muted || runCatching { api.lumaSpeak(phrase) }.isFailure) break
+        }
+    }
+
+    LaunchedEffect(showPolicy) {
+        if (showPolicy) runCatching { api.lumaParentQuota() }.onSuccess { parentQuota = it }
     }
 
     LaunchedEffect(liveReplyVisible, liveReplyId) {
@@ -702,7 +727,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
         AlertDialog(
             onDismissRequest = { showReset = false },
             title = { Text("Effacer la conversation Luma ?") },
-            text = { Text("Les messages enregistrés dans ton compte et leur mémoire sémantique seront supprimés.") },
+            text = { Text("Cette discussion sera supprimée de la Gateway, le seul endroit où elle est gardée.") },
             confirmButton = {
                 TextButton(onClick = { scope.launch {
                     try { api.lumaReset(conversationId); conversationId = null; conversationName = "Luma"; lines = emptyList(); pending = null; error = null }
@@ -719,7 +744,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
             onDismissRequest = { showPolicy = false },
             title = { Text("Autorisations de Luma") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Écritures", fontWeight = FontWeight.Bold)
                     listOf(
                         "read_only" to "Lecture seule",
@@ -738,6 +763,28 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
                         }
                     }
                     Text("Luma peut expliquer les champs des tâches, évaluations et événements. Les suppressions, secrets et données d’authentification restent bloqués.", fontSize = 12.sp)
+                    parentQuota?.let { quota ->
+                        Text("Questions des parents à Luma", fontWeight = FontWeight.Bold)
+                        val presets = listOf<Pair<Int?, String>>(null to "day", 0 to "day", 5 to "day", 10 to "day", 20 to "day", 50 to "day", 20 to "week", 50 to "week", 100 to "week")
+                        // null and 0 mean the same thing whatever the period.
+                        fun same(choice: Pair<Int?, String>) = choice.first == quota.limit && ((quota.limit ?: 0) == 0 || choice.second == quota.period)
+                        // A value chosen on the website stays visible in the list.
+                        val choices = if (presets.any { same(it) }) presets else presets + (quota.limit to quota.period)
+                        choices.forEach { choice ->
+                            val (limit, period) = choice
+                            val label = when (limit) {
+                                null -> "Sans limite"
+                                0 -> "Luma désactivée"
+                                else -> "$limit question${if (limit == 1) "" else "s"} par ${if (period == "week") "semaine" else "jour"}"
+                            }
+                            TextButton(onClick = { scope.launch {
+                                runCatching { api.lumaParentQuotaPut(limit, period); api.lumaParentQuota() }
+                                    .onSuccess { parentQuota = it }
+                                    .onFailure { error = "Le réglage des parents n’a pas été enregistré. Réessaie." }
+                            } }) { Text(if (same(choice)) "✓ $label" else label) }
+                        }
+                        Text("Déjà posées ${if (quota.period == "week") "cette semaine" else "aujourd’hui"} : ${quota.used}", fontSize = 12.sp)
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { showPolicy = false }) { Text("Terminé") } },
@@ -757,6 +804,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
                             scope.launch {
                                 runCatching { api.lumaConversation(id) }.onSuccess { rows ->
                                     conversationId = id
+                                    conversationName = item.str("name").ifBlank { "Luma" }
                                     lines = rows.mapNotNull { row ->
                                         val role = row.str("role"); val text = row.str("text")
                                         if (row["show"]?.toString() == "false" || role.isBlank() || text.isBlank()) null else LumaLine("${role}-${text.hashCode()}-${System.nanoTime()}", role, text)
@@ -779,29 +827,85 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
     }
 }
 
+/// Réflexion : un axe tiré au hasard, gardé jusqu’à la réponse, et une vitesse
+/// constante. Même logique que `galaxy.js` sur le site.
+private class LumaGalaxyMotion {
+    var flow = 0.0
+        private set
+    private var blend = 0.0
+    private var ax = 0.0
+    private var ay = 1.0
+    private var az = 0.0
+    private var angle = 0.0
+    private var speed = 0.0
+
+    fun advance(thinking: Boolean, delta: Double) {
+        val turn = Math.PI * 2.0
+        blend += ((if (thinking) 1.0 else 0.0) - blend) * minOf(1.0, delta * 2.7)
+        flow = (flow + delta * 0.7 * (1.0 - blend)) % turn
+        if (thinking) {
+            if (angle == 0.0) {
+                az = Math.random() * 2.0 - 1.0
+                val around = Math.random() * turn
+                val radius = kotlin.math.sqrt(1.0 - az * az)
+                ax = radius * kotlin.math.cos(around)
+                ay = radius * kotlin.math.sin(around)
+                speed = 0.0
+            }
+            speed += (1.5 - speed) * minOf(1.0, delta * 1.8)
+            angle = (angle + maxOf(speed * delta, 1e-6)) % turn
+        } else if (angle > 0.0) {
+            // Termine le tour sur le même axe, en ralentissant.
+            angle += minOf((turn - angle) * 2.4, 2.6) * delta
+            if (turn - angle < 0.004) angle = 0.0
+        }
+    }
+
+    /// Matrice de rotation autour de l’axe (formule de Rodrigues), ligne par ligne.
+    fun matrix(): DoubleArray {
+        val c = kotlin.math.cos(angle)
+        val s = kotlin.math.sin(angle)
+        val k = 1.0 - c
+        return doubleArrayOf(
+            c + ax * ax * k, ax * ay * k - az * s, ax * az * k + ay * s,
+            ay * ax * k + az * s, c + ay * ay * k, ay * az * k - ax * s,
+            az * ax * k - ay * s, az * ay * k + ax * s, c + az * az * k,
+        )
+    }
+}
+
 @Composable
 private fun LumaGalaxyCanvas(colors: List<Color>, phase: String, voiceLevel: Float, modifier: Modifier = Modifier) {
-    val duration = when {
-        phase.contains("réfléchis", true) -> 1800
-        else -> 9000
+    val thinking by rememberUpdatedState(phase.contains("réfléchis", true))
+    val motion = remember { LumaGalaxyMotion() }
+    var frame by remember { mutableStateOf(0L) }
+    LaunchedEffect(motion) {
+        while (true) withFrameNanos { now ->
+            if (frame != 0L) motion.advance(thinking, ((now - frame) / 1e9).coerceIn(0.0, 0.1))
+            frame = now
+        }
     }
-    val transition = rememberInfiniteTransition(label = "luma-galaxy")
-    val rotation by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(duration, easing = LinearEasing), RepeatMode.Restart), label = "rotation")
     val voiceMotion by animateFloatAsState(voiceLevel, animationSpec = tween(260), label = "voice-motion")
     Canvas(modifier) {
+        // Reading the clock here redraws the canvas without recomposing.
+        if (frame == 0L) return@Canvas
         val cx = size.width / 2f
         val cy = size.height / 2f
         val r = minOf(size.width, size.height) * 0.32f
         val tube = minOf(size.width, size.height) * 0.13f
-        val angle = Math.toRadians(rotation.toDouble())
+        val angle = motion.flow
+        val m = motion.matrix()
         val softVoiceScale = 1f + voiceMotion * 0.075f
         for (uIndex in 0 until 210) {
             val u = (uIndex / 210.0) * Math.PI * 2.0 + angle
             for (vIndex in 0 until 7) {
                 val v = ((vIndex / 6.0) * 2.0 - 1.0) * tube
-                val x0 = (r + v * kotlin.math.cos(u / 2.0)) * kotlin.math.cos(u)
-                val y0 = (r + v * kotlin.math.cos(u / 2.0)) * kotlin.math.sin(u)
-                val z0 = v * kotlin.math.sin(u / 2.0)
+                val bx = (r + v * kotlin.math.cos(u / 2.0)) * kotlin.math.cos(u)
+                val by = (r + v * kotlin.math.cos(u / 2.0)) * kotlin.math.sin(u)
+                val bz = v * kotlin.math.sin(u / 2.0)
+                val x0 = m[0] * bx + m[1] * by + m[2] * bz
+                val y0 = m[3] * bx + m[4] * by + m[5] * bz
+                val z0 = m[6] * bx + m[7] * by + m[8] * bz
                 val depth = 1.0 + z0 / (tube * 5.0)
                 val x = cx + ((x0 + z0 * 0.32) * depth * softVoiceScale).toFloat()
                 val y = cy + ((y0 - z0 * 0.24) * depth * softVoiceScale).toFloat()
