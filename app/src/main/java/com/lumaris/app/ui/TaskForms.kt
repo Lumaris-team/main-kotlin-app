@@ -161,13 +161,24 @@ fun TaskDetailScreen(
                 }
 
                 val showLinks = fieldVisibility["subject_id"] != false ||
-                    fieldVisibility["chapter_id"] != false || fieldVisibility["linked_action"] != false
+                    fieldVisibility["chapter_id"] != false || fieldVisibility["linked_action"] != false ||
+                    fieldVisibility["methods_id"] != false || fieldVisibility["learn_method"] != false
                 if (showLinks) GlassCard {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Liens", fontWeight = FontWeight.Bold, color = theme.accent, fontSize = 13.sp)
                         if (fieldVisibility["subject_id"] != false && row.int("subject_id") > 0) DetailRow("Matière", store.subjectName(row.int("subject_id")))
                         if (fieldVisibility["chapter_id"] != false && row.int("chapter_id") > 0) DetailRow("Chapitre", store.chapterName(row.int("chapter_id")))
-                        if (fieldVisibility["linked_action"] != false && row.str("linked_action").isNotEmpty()) DetailRow("Action", row.str("linked_action"))
+                        if (fieldVisibility["methods_id"] != false && row.int("methods_id") > 0) {
+                            store.methodOptions().firstOrNull { it.id == row.int("methods_id") }
+                                ?.let { DetailRow("Méthode", it.name) }
+                        }
+                        if (fieldVisibility["learn_method"] != false && row.str("learn_method").isNotEmpty()) {
+                            DetailRow("Méthode d’apprentissage", Store.learnMethodOptions.firstOrNull { it.first == row.str("learn_method") }?.second ?: row.str("learn_method"))
+                        }
+                        if (fieldVisibility["linked_action"] != false && row.str("linked_action").isNotEmpty()) {
+                            val action = row.str("linked_action")
+                            DetailRow("Action", Store.linkedActionOptions.firstOrNull { it.first == action }?.second ?: action)
+                        }
                         if ((fieldVisibility["subject_id"] != false && row.int("subject_id") == 0) &&
                             (fieldVisibility["chapter_id"] != false && row.int("chapter_id") == 0) &&
                             (fieldVisibility["linked_action"] != false && row.str("linked_action").isEmpty())) {
@@ -263,6 +274,7 @@ fun TaskEditorScreen(
     var flagId by remember { mutableIntStateOf(0) }
     var labelId by remember { mutableIntStateOf(0) }
     var linkedAction by remember { mutableStateOf("") }
+    var learnMethod by remember { mutableStateOf("") }
     var frequency by remember { mutableStateOf("") }
     var durHours by remember { mutableIntStateOf(0) }
     var durMinutes by remember { mutableIntStateOf(0) }
@@ -270,7 +282,7 @@ fun TaskEditorScreen(
     var error by remember { mutableStateOf<String?>(null) }
 
     val freqOptions = listOf("" to "Aucune", "daily" to "Quotidien", "weekly" to "Hebdomadaire", "monthly" to "Mensuel", "yearly" to "Annuel", "custom" to "Personnalisé")
-    val actions = listOf("" to "—", "import" to "Importer une leçon", "course" to "Générer le cours", "flashcards" to "Flashcards", "activities" to "Activités / tests", "review" to "Révision", "examplan" to "Planifier le contrôle", "ask" to "Poser une question IA", "edit" to "Modifier le cours", "eval" to "Évaluation")
+    val actions = Store.linkedActionOptions
 
     val isNew = row == null
     val taskTable = if (isNew) {
@@ -288,6 +300,7 @@ fun TaskEditorScreen(
             methodId = r.int("methods_id"); priorityId = r.int("priority_id")
             attentionId = r.int("attention_level_id"); flagId = r.int("flags_id")
             labelId = r.int("labels_id"); linkedAction = r.str("linked_action")
+            learnMethod = r.str("learn_method")
             frequency = r.str("frequency")
             val totalDur = r.int("duration")
             durHours = totalDur / 60; durMinutes = totalDur % 60
@@ -316,6 +329,7 @@ fun TaskEditorScreen(
             put("flags_id", flagId)
             put("labels_id", labelId)
             put("linked_action", linkedAction)
+            put("learn_method", learnMethod)
             put("frequency", frequency)
             put("duration", durHours * 60 + durMinutes)
             if (hasDate) {
@@ -430,6 +444,7 @@ fun TaskEditorScreen(
                                 .map { it.int("lesson_id") to it.str("lesson_name") },
                         ) { chapterId = it }
                         if (state.taskFieldVisibility["methods_id"] != false) LookupDropdown("Méthode", methodId, listOf(0 to "—") + store.methodOptions().map { it.id to it.name }) { methodId = it }
+                        if (state.taskFieldVisibility["learn_method"] != false) LookupDropdown("Méthode d’apprentissage", learnMethod, listOf("" to "Aucune méthode") + Store.learnMethodOptions) { learnMethod = it }
                         if (state.taskFieldVisibility["priority_id"] != false) LookupDropdown("Priorité", priorityId, listOf(0 to "—") + store.lookupOptions("priorities", idKey = "priority_id").map { it.id to it.name.ifEmpty { "Priorité ${it.id}" } }) { priorityId = it }
                         if (state.taskFieldVisibility["attention_level_id"] != false) LookupDropdown("Attention", attentionId, listOf(0 to "—") + store.lookupOptions("attention", idKey = "attention_level_id").map { it.id to it.name.ifEmpty { "Attention ${it.id}" } }) { attentionId = it }
                         if (state.taskFieldVisibility["flags_id"] != false) LookupDropdown("Drapeau", flagId, listOf(0 to "—") + store.lookupOptions("flags", idKey = "flag_id").map { it.id to it.name.ifEmpty { "Drapeau ${it.id}" } }) { flagId = it }
