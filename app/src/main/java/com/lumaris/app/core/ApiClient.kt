@@ -14,7 +14,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import android.util.Base64
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -23,7 +22,7 @@ import java.util.concurrent.TimeUnit
 
 /// Authenticated API client — mirrors APIClient.swift:
 /// Bearer JWT, one silent renewal on 401, {resp} envelope unwrapped.
-class ApiClient(private val auth: AuthManager, private val cacheDir: java.io.File? = null) {
+class ApiClient(private val auth: AuthManager) {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val http = OkHttpClient.Builder()
@@ -156,33 +155,6 @@ class ApiClient(private val auth: AuthManager, private val cacheDir: java.io.Fil
             put("limit", limit?.let { JsonPrimitive(it) } ?: JsonNull)
             put("period", period)
         })
-    }
-
-    /// Luma's voice. The short first sentences stay on the device so that they
-    /// start at once; replies are never written to disk.
-    suspend fun lumaSpeak(text: String): ByteArray {
-        val file = if (LumaPhrases.isPhrase(text)) cacheDir?.let { java.io.File(it, "luma-voice-v1/" + text.filter(Char::isLetterOrDigit)) } else null
-        if (file == null) return requestSpeech(text)
-        withContext(Dispatchers.IO) { runCatching { file.takeIf { it.length() > 0 }?.readBytes() }.getOrNull() }?.let { return it }
-        val audio = requestSpeech(text)
-        withContext(Dispatchers.IO) {
-            runCatching {
-                file.parentFile?.mkdirs()
-                // Renamed once complete: a half-written file is never played.
-                val part = java.io.File.createTempFile("voice", ".part", file.parentFile)
-                part.writeBytes(audio)
-                if (!part.renameTo(file)) part.delete()
-            }
-        }
-        return audio
-    }
-
-    private suspend fun requestSpeech(text: String): ByteArray {
-        val response = call("api/luma/speak", body = buildJsonObject { put("text", text) }) as? JsonObject
-            ?: throw APIError.BadResponse
-        val audio = response.str("audio")
-        if (audio.isBlank()) throw APIError.Worker("La voix de Luma est indisponible.")
-        return Base64.decode(audio, Base64.DEFAULT)
     }
 
     suspend fun lumaHistory(): List<Row> {
@@ -446,9 +418,6 @@ object LumaPhrases {
         return if (longRequest.containsMatchIn(plain)) waiting else ""
     }
 
-    fun all(parent: Boolean): List<String> = listOf(waiting) + topics.map { sentence(if (parent) it.third else it.second) }
-
-    fun isPhrase(text: String): Boolean = text in all(false) || text in all(true)
 }
 
 /// Numeric coercion for JsonElement (D1 numbers arrive as JSON numbers).

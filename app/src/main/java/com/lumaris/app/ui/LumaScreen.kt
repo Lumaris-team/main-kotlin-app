@@ -2,9 +2,6 @@ package com.lumaris.app.ui
 
 import android.Manifest
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.MediaDataSource
-import android.media.MediaPlayer
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -84,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumaris.app.core.ApiClient
 import com.lumaris.app.core.LocalAppTheme
+import com.lumaris.app.core.LocalLumaSpeech
 import com.lumaris.app.core.LumaPhrases
 import com.lumaris.app.core.str
 import kotlinx.coroutines.Job
@@ -92,9 +90,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -113,17 +108,6 @@ private val lumaPalettes = listOf(
 
 private data class LumaLine(val id: String, val role: String, val text: String)
 
-private class LumaByteArraySource(private val bytes: ByteArray) : MediaDataSource() {
-    override fun getSize(): Long = bytes.size.toLong()
-    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-        if (position < 0 || position >= bytes.size) return -1
-        val count = minOf(size, bytes.size - position.toInt())
-        bytes.copyInto(buffer, offset, position.toInt(), position.toInt() + count)
-        return count
-    }
-    override fun close() = Unit
-}
-
 /// Assistant vocal. Les commandes, conversations Gateway et garde-fous restent
 /// sur les routes Luma déjà partagées avec le site et les autres apps.
 @OptIn(ExperimentalMaterial3Api::class)
@@ -135,6 +119,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
     val recognizer = remember(context) {
         if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
     }
+    val speech = remember(context) { LocalLumaSpeech(context.applicationContext) }
     var lines by remember { mutableStateOf(emptyList<LumaLine>()) }
     var draft by remember { mutableStateOf("") }
     var transcript by remember { mutableStateOf("") }
@@ -169,60 +154,30 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
     var pauseVoiceAfterSilence by remember { mutableStateOf(false) }
     var silenceJob by remember { mutableStateOf<Job?>(null) }
     var restartListening by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var activePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var cancelActiveSpeech by remember { mutableStateOf<(() -> Unit)?>(null) }
     val speechMutex = remember { Mutex() }
     val palette = lumaPalettes.firstOrNull { it.id == paletteId } ?: lumaPalettes.first()
 
-    // The audio is requested before waiting for its turn: the answer is being
-    // prepared while the first sentence is still heard. An announcement whose
-    // audio arrives after the answer stays silent.
+    // Voice creation is local; the announcement still gets the first turn while
+    // the answer request runs, and a late announcement remains silent.
     suspend fun speak(text: String, isAnnouncement: Boolean = false, isUseful: () -> Boolean = { true }) {
         if (muted || text.isBlank()) return
         if (!isAnnouncement) speaking = true
-        val audio = try { api.lumaSpeak(text) } catch (cancelled: CancellationException) { throw cancelled } catch (failure: Exception) {
-            // The reply stays on screen: no other voice replaces this one.
-            if (!isAnnouncement) { speaking = false; error = "La voix de Luma est indisponible pour le moment. Sa réponse est affichée." }
-            return
-        }
         speechMutex.withLock {
             if (muted || !isUseful()) { if (!isAnnouncement) speaking = false; return }
             speaking = true
             if (!isAnnouncement) phase = "Je te réponds"
             try {
-                val player = MediaPlayer()
-                activePlayer = player
-                player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                player.setDataSource(LumaByteArraySource(audio))
-                suspendCancellableCoroutine<Unit> { continuation ->
-                    player.setOnPreparedListener { prepared -> prepared.start() }
-                    player.setOnCompletionListener { completed ->
-                        completed.release()
-                        if (activePlayer === completed) activePlayer = null
-                        cancelActiveSpeech = null
-                        if (continuation.isActive) continuation.resume(Unit)
-                    }
-                    player.setOnErrorListener { failed, what, extra ->
-                        failed.release()
-                        if (activePlayer === failed) activePlayer = null
-                        cancelActiveSpeech = null
-                        if (continuation.isActive) continuation.resumeWithException(IllegalStateException("La voix de Luma n’a pas pu être lue ($what/$extra)."))
-                        true
-                    }
-                    cancelActiveSpeech = { if (continuation.isActive) continuation.cancel() }
-                    continuation.invokeOnCancellation {
-                        runCatching { player.stop() }
-                        player.release()
-                        if (activePlayer === player) activePlayer = null
-                        cancelActiveSpeech = null
-                    }
-                    player.prepareAsync()
-                }
+                cancelActiveSpeech = { speech.stop() }
+                speech.speak(text)
             } catch (cancelled: CancellationException) {
-                // Couper la voix cancels the local playback only.
+                // Couper la voix annule uniquement la lecture locale.
             } catch (failure: Exception) {
-                if (!isAnnouncement) error = "La voix de Luma est indisponible pour le moment. Sa réponse est affichée."
-            } finally { speaking = false }
+                if (!isAnnouncement) error = failure.message ?: "La voix de Luma est indisponible pour le moment. Sa réponse est affichée."
+            } finally {
+                cancelActiveSpeech = null
+                speaking = false
+            }
         }
     }
 
@@ -451,7 +406,7 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
             recognizer?.cancel()
             recognizer?.destroy()
             cancelActiveSpeech?.invoke()
-            activePlayer?.release()
+            speech.close()
         }
     }
 
@@ -503,10 +458,8 @@ fun LumaScreen(api: ApiClient, startListeningOnAppear: Boolean = false, parentRe
     }
 
     LaunchedEffect(Unit) {
-        // Saved once on the device: the first sentence then starts at once.
-        for (phrase in LumaPhrases.all(parentReadOnly)) {
-            if (muted || runCatching { api.lumaSpeak(phrase) }.isFailure) break
-        }
+        // Initialize the installed offline French voice before the first reply.
+        runCatching { speech.prepare() }
     }
 
     LaunchedEffect(showPolicy) {

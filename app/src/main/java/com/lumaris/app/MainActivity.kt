@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val auth = AuthManager(applicationContext)
-        val api = ApiClient(auth, applicationContext.cacheDir)
+        val api = ApiClient(auth)
         val mirror = LocalMirror(applicationContext)
         val startDest = intent?.getStringExtra("dest") ?: intent?.data?.getQueryParameter("dest")
         val startQuizUrl = quizInviteUrl(intent)
